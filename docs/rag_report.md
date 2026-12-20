@@ -161,3 +161,45 @@ If money is deducted but the order is not confirmed, the amount is reversed auto
 
 With sufficient=False the same question returns exactly: No policy found for this question.
 <!-- END prompt_llm -->
+
+<!-- BEGIN hallucination -->
+## Hallucination check
+
+answer(query) retrieves the top 3 chunks, marks the context sufficient only if the top-1 cosine score is at least MIN_SCORE, builds the prompt and calls mock_llm. All 12 in-scope questions and 3 out-of-scope questions were run.
+
+| type         | query                                                                 | top-1 policy   | score   | sufficient   | answer                                                                                                                                                                                                                                        | correct?           |
+|:-------------|:----------------------------------------------------------------------|:---------------|:--------|:-------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------|
+| in-scope #1  | My food reached after an hour, do I get anything for the wait?        | P04            | 0.4460  | yes          | Complaints about cold, stale, spilled or unhygienic food must be raised within 1 hour of delivery. Verified complaints receive a refund of up to 100 percent of the affected item value and the restaurant is flagged for review. [P04]       | no (expected P01)  |
+| in-scope #2  | How long until the money is back in my bank account after cancelling? | P02            | 0.5340  | yes          | Approved refunds go back to the original payment method. Wallet refunds are instant, UPI refunds take 2 to 3 business days, and card refunds take 5 to 7 business days. [P02]                                                                 | yes (expected P02) |
+| in-scope #3  | They forgot to include my raita                                       | P03            | 0.3080  | yes          | A missing or incorrect item must be reported within 2 hours of delivery. Care will either refund the value of the affected item or arrange a replacement delivery, whichever the customer prefers. [P03]                                      | yes (expected P03) |
+| in-scope #4  | The biryani was stone cold and soggy when it arrived                  | P04            | 0.2763  | yes          | Complaints about cold, stale, spilled or unhygienic food must be raised within 1 hour of delivery. Verified complaints receive a refund of up to 100 percent of the affected item value and the restaurant is flagged for review. [P04]       | yes (expected P04) |
+| in-scope #5  | Amount debited from my UPI but the order did not go through           | P05            | 0.5190  | yes          | If money is deducted but the order is not confirmed, the amount is reversed automatically within 48 hours. If the reversal has not appeared after 48 hours, the customer should contact care with the transaction reference. [P05]            | yes (expected P05) |
+| in-scope #6  | Can I pay by cash for a 3000 rupee order?                             | P06            | 0.5507  | yes          | Cash on Delivery is available only for orders up to 2000 INR. Orders above 2000 INR must be paid online. [P06]                                                                                                                                | yes (expected P06) |
+| in-scope #7  | I changed my mind right after placing the order, any charge?          | P07            | 0.4088  | yes          | An order can be cancelled free of charge within 60 seconds of placing it. After the restaurant accepts the order, a cancellation fee equal to 50 percent of the order value applies. [P07]                                                    | yes (expected P07) |
+| in-scope #8  | Can I use two coupons together?                                       | P08            | 0.4246  | yes          | Only one promo code can be applied to an order. Expired or minimum-value-not-met codes are rejected at checkout. [P08]                                                                                                                        | yes (expected P08) |
+| in-scope #9  | I got a new SIM and need to update my registered number               | P09            | 0.4905  | yes          | The registered mobile number can be changed from the account settings after verifying a one-time password sent to the existing number. Accounts locked after repeated failed sign-in attempts are unlocked after identity verification. [P09] | yes (expected P09) |
+| in-scope #10 | The app freezes whenever I open the cart                              | P10            | 0.5306  | yes          | For crashes, freezing or blank screens, customers should update the app to the latest version and clear its cache. If the problem continues, care logs a technical ticket and shares the ticket number. [P10]                                 | yes (expected P10) |
+| in-scope #11 | Do Gold members pay delivery fee on small orders?                     | P11            | 0.6623  | yes          | Gold members get free delivery on orders above 199 INR and priority handling of care tickets. Membership is granted to customers with 12 or more orders in the last 90 days. [P11]                                                            | yes (expected P11) |
+| in-scope #12 | Nobody solved my issue for three days, who do I talk to?              | P03            | 0.3322  | yes          | A missing or incorrect item must be reported within 2 hours of delivery. Care will either refund the value of the affected item or arrange a replacement delivery, whichever the customer prefers. [P03]                                      | no (expected P12)  |
+| out-of-scope | What is the capital of Australia?                                     | P11            | 0.0207  | no           | No policy found for this question.                                                                                                                                                                                                            | yes (refused)      |
+| out-of-scope | Recommend a good laptop under 60000 rupees                            | P10            | 0.1381  | no           | No policy found for this question.                                                                                                                                                                                                            | yes (refused)      |
+| out-of-scope | How do I invest in mutual funds?                                      | P02            | 0.0462  | no           | No policy found for this question.                                                                                                                                                                                                            | yes (refused)      |
+
+### MIN_SCORE and the evidence for it
+
+| group            | lowest top-1   | highest top-1   |
+|:-----------------|:---------------|:----------------|
+| in-scope (12)    | 0.2763         | 0.6623          |
+| out-of-scope (3) | 0.0207         | 0.1381          |
+
+Rule: the two groups separate (highest out-of-scope top-1 0.1381 < lowest in-scope top-1 0.2763), so MIN_SCORE is their midpoint 0.2072 rounded to 2 decimals. **MIN_SCORE = 0.21** (stored in src/rag.py).
+
+Limitation: MIN_SCORE was tuned on these same 15 queries, so the clean separation is not evidence that it will hold on new questions; with only 3 out-of-scope examples the margin is thin evidence.
+
+### Results
+
+- In-scope questions whose answer cites the correct policy ID: 10 of 12.
+- In-scope questions wrongly refused by MIN_SCORE: 0 of 12.
+- Out-of-scope questions answered with exactly "No policy found for this question.": 3 of 3 (asserted).
+- The 2 remaining in-scope answers are confident but cite the wrong policy: the threshold cannot catch retrieval errors where the top-1 score is high, only out-of-scope questions with low scores.
+<!-- END hallucination -->

@@ -299,7 +299,7 @@ def evaluation_section(df):
     return md
 
 
-MIN_SCORE = 0.0  # placeholder; set from the hallucination check in the next step
+MIN_SCORE = 0.21  # set by the hallucination check (python -m src.rag)
 
 
 def answer(query):
@@ -344,12 +344,94 @@ def prompt_section():
     return md
 
 
+OUT_OF_SCOPE = ["What is the capital of Australia?", "Recommend a good laptop under 60000 rupees",
+                "How do I invest in mutual funds?"]
+RAG_PATH = os.path.join("src", "rag.py")
+
+
+def choose_min_score(in_scores, out_scores):
+    """Midpoint of the highest out-of-scope and lowest in-scope top-1 score if they separate, else the
+    lowest 2-decimal value that refuses every out-of-scope query. Returns (value, rule text)."""
+    hi_out, lo_in = max(out_scores), min(in_scores)
+    if hi_out < lo_in:
+        v = round((hi_out + lo_in) / 2, 2)
+        return v, (f"the two groups separate (highest out-of-scope top-1 {hi_out:.4f} < lowest in-scope top-1 "
+                   f"{lo_in:.4f}), so MIN_SCORE is their midpoint {(hi_out + lo_in) / 2:.4f} rounded to 2 decimals")
+    v = round(math.floor(hi_out * 100) / 100 + 0.01, 2)
+    return v, (f"the groups overlap (highest out-of-scope top-1 {hi_out:.4f} >= lowest in-scope top-1 "
+               f"{lo_in:.4f}), so MIN_SCORE is the lowest 2-decimal value above the highest out-of-scope score")
+
+
+def write_min_score(value, path=RAG_PATH):
+    text = open(path, encoding="utf-8").read()
+    new = f"MIN_SCORE = {value}  # set by the hallucination check (python -m src.rag)"
+    text, n = re.subn(r"^MIN_SCORE = .*$", new, text, count=1, flags=re.M)
+    assert n == 1
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def hallucination_section():
+    from src.llm import REFUSAL
+    global MIN_SCORE
+    in_scores = [retrieve(q, 1)[0]["score"] for _, q, _ in QUESTIONS]
+    out_scores = [retrieve(q, 1)[0]["score"] for q in OUT_OF_SCOPE]
+    value, rule = choose_min_score(in_scores, out_scores)
+    write_min_score(value)
+    MIN_SCORE = value
+    src_text = open(RAG_PATH, encoding="utf-8").read()
+    assert f"MIN_SCORE = {value}  #" in src_text
+    rows, in_correct, in_refused, out_refused = [], 0, 0, 0
+    for n, q, correct in QUESTIONS:
+        r = answer(q)
+        ok = r["sufficient"] and r["answer"].endswith(f"[{correct}]")
+        in_correct += ok
+        in_refused += (not r["sufficient"])
+        rows.append({"type": f"in-scope #{n}", "query": q, "top-1 policy": r["top1_policy"],
+                     "score": f"{r['top1_score']:.4f}", "sufficient": "yes" if r["sufficient"] else "no",
+                     "answer": r["answer"], "correct?": f"yes (expected {correct})" if ok else f"no (expected {correct})"})
+    for q in OUT_OF_SCOPE:
+        r = answer(q)
+        ok = r["answer"] == REFUSAL
+        assert ok, (q, r)
+        out_refused += ok
+        rows.append({"type": "out-of-scope", "query": q, "top-1 policy": r["top1_policy"],
+                     "score": f"{r['top1_score']:.4f}", "sufficient": "yes" if r["sufficient"] else "no",
+                     "answer": r["answer"], "correct?": "yes (refused)" if ok else "no"})
+    assert out_refused == 3
+    ev = pd.DataFrame({"group": ["in-scope (12)", "out-of-scope (3)"],
+                       "lowest top-1": [f"{min(in_scores):.4f}", f"{min(out_scores):.4f}"],
+                       "highest top-1": [f"{max(in_scores):.4f}", f"{max(out_scores):.4f}"]})
+    md = "\n".join([
+        "## Hallucination check\n",
+        "answer(query) retrieves the top 3 chunks, marks the context sufficient only if the top-1 cosine score is at "
+        "least MIN_SCORE, builds the prompt and calls mock_llm. All 12 in-scope questions and 3 out-of-scope "
+        "questions were run.\n",
+        pd.DataFrame(rows).to_markdown(index=False, disable_numparse=True) + "\n",
+        "### MIN_SCORE and the evidence for it\n",
+        ev.to_markdown(index=False, disable_numparse=True) + "\n",
+        f"Rule: {rule}. **MIN_SCORE = {value}** (stored in src/rag.py).\n",
+        "Limitation: MIN_SCORE was tuned on these same 15 queries, so the clean separation is not evidence that it "
+        "will hold on new questions; with only 3 out-of-scope examples the margin is thin evidence.\n",
+        "### Results\n",
+        f"- In-scope questions whose answer cites the correct policy ID: {in_correct} of {len(QUESTIONS)}.",
+        f"- In-scope questions wrongly refused by MIN_SCORE: {in_refused} of {len(QUESTIONS)}.",
+        f"- Out-of-scope questions answered with exactly \"{REFUSAL}\": {out_refused} of {len(OUT_OF_SCOPE)} "
+        "(asserted).",
+        f"- The {len(QUESTIONS) - in_correct - in_refused} remaining in-scope answers are confident but cite the "
+        "wrong policy: the threshold cannot catch retrieval errors where the top-1 score is high, only "
+        "out-of-scope questions with low scores.\n",
+    ])
+    return md
+
+
 def main():
     text = read_handbook()
     write_section(REPORT_PATH, "chunking", chunking_section(text))
     sec_store, fix_store, v_sec, v_fix = build_stores(text)
     write_section(REPORT_PATH, "embeddings_store", embeddings_section(v_sec, v_fix, sec_store, fix_store))
     write_section(REPORT_PATH, "prompt_llm", prompt_section())
+    write_section(REPORT_PATH, "hallucination", hallucination_section())
     df = evaluate(sec_store, fix_store, section_chunks(text))
     write_section(REPORT_PATH, "retrieval_eval", evaluation_section(df))
     print("sections written:", REPORT_PATH)
