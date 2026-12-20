@@ -62,7 +62,7 @@ def cleaning_decisions_markdown(raw, clean, feats):
     flagged = clean[clean["is_high_value_order"]]
     n_flag = len(flagged)
     inj = int((clean["order_value_inr"] >= 4500).sum())
-    high_aov = int((flagged["avg_order_value_inr"] > clean["avg_order_value_inr"].median()).sum())
+    high_aov = int((flagged["avg_order_value_inr"] >= 600).sum())
     sk = {c: dedup[c].skew() for c in ["restaurant_rating", "customer_age"]}
     miss = {c: int(dedup[c].isna().sum()) for c in sk}
     bands = feats["distance_band"].value_counts().reindex(DISTANCE_LABELS).rename("rows")
@@ -88,9 +88,9 @@ def cleaning_decisions_markdown(raw, clean, feats):
         f"{fence['lower_fence']:.0f} INR, upper fence = {fence['upper_fence']:.0f} INR. "
         f"Orders flagged in is_high_value_order: {n_flag} of {len(clean)} ({n_flag / len(clean) * 100:.2f}%).\n",
         f"Of the {n_flag} flagged orders, {high_aov} belong to customers whose usual average order value "
-        f"(avg_order_value_inr) is above the overall median of {clean['avg_order_value_inr'].median():.0f} "
-        f"INR; only {inj} orders are the injected extremes (4,500 INR or more). Most flagged orders are "
-        "therefore genuine high-spend customers, a real segment, and deleting them would bias the model "
+        f"(avg_order_value_inr) is 600 INR or more; only {inj} orders are the injected extremes "
+        "(4,500 INR or more). Most flagged orders are therefore genuine high-spend customers, a real "
+        "segment, and deleting them would bias the model "
         "toward low-spend customers. The injected extremes are kept too but remain flagged.\n",
         "### Distance bands\n",
         f"Edges {DISTANCE_EDGES} with labels {DISTANCE_LABELS} (pd.cut, include_lowest=True). "

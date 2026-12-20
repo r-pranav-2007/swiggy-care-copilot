@@ -90,7 +90,7 @@ The medians are computed after deduplication.
 
 Q1 = 245, Q3 = 429, IQR = 184; lower fence = -31 INR, upper fence = 705 INR. Orders flagged in is_high_value_order: 410 of 4000 (10.25%).
 
-Of the 410 flagged orders, 405 belong to customers whose usual average order value (avg_order_value_inr) is above the overall median of 299 INR; only 8 orders are the injected extremes (4,500 INR or more). Most flagged orders are therefore genuine high-spend customers, a real segment, and deleting them would bias the model toward low-spend customers. The injected extremes are kept too but remain flagged.
+Of the 410 flagged orders, 390 belong to customers whose usual average order value (avg_order_value_inr) is 600 INR or more; only 8 orders are the injected extremes (4,500 INR or more). Most flagged orders are therefore genuine high-spend customers, a real segment, and deleting them would bias the model toward low-spend customers. The injected extremes are kept too but remain flagged.
 
 ### Distance bands
 
