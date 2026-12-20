@@ -1,0 +1,25 @@
+{
+  "fingerprint": "e9d4bf4dbd71caaca817a5c65aa860773bc5b5354dc386de83572c942946c34b",
+  "rf": {
+    "best_params": {
+      "max_depth": 4,
+      "max_features": 0.5,
+      "min_samples_leaf": 10
+    },
+    "best_score": 0.7689922186884263,
+    "n_candidates": 24
+  },
+  "xgb": {
+    "best_params": {
+      "subsample": 0.7,
+      "reg_lambda": 5,
+      "n_estimators": 100,
+      "min_child_weight": 1,
+      "max_depth": 3,
+      "learning_rate": 0.05,
+      "colsample_bytree": 0.7
+    },
+    "best_score": 0.772528017345854,
+    "n_candidates": 30
+  }
+}

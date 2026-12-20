@@ -1,4 +1,6 @@
 """Model training for refund risk (Part B tasks 2-4). Run: python -m src.train"""
+import argparse
+import hashlib
 import json
 import os
 import re
@@ -33,6 +35,9 @@ REGISTRY_DATE = "2026-12-21"
 PREDICT_PATH = os.path.join("src", "predict.py")
 FP_COST_INR, FN_COST_INR = 15, 120
 THRESHOLDS = [0.2, 0.3, 0.4, 0.5]
+RF_TUNED_PATH = os.path.join("models", "rf_tuned.pkl")
+XGB_TUNED_PATH = os.path.join("models", "xgb_tuned.pkl")
+TUNING_RESULTS_PATH = os.path.join("models", "tuning_results.json")
 MODEL_V2_PATH = os.path.join("models", "model_v2.pkl")
 RANDOM_STATE = 42
 
@@ -171,6 +176,51 @@ def run_tuning(X_tr, y_tr):
                              XGB_SPACE, n_iter=XGB_N_ITER, scoring="roc_auc", cv=cv,
                              random_state=RANDOM_STATE).fit(X_tr, y_tr)
     return rf, xgb
+
+
+class CachedSearch:
+    """The parts of a fitted search that the report needs (also built from a fresh search)."""
+
+    def __init__(self, best_estimator_, best_params_, best_score_, n_candidates):
+        self.best_estimator_ = best_estimator_
+        self.best_params_ = best_params_
+        self.best_score_ = best_score_
+        self.cv_results_ = {"params": [None] * n_candidates}
+
+
+def _fingerprint(X_tr, y_tr):
+    h = hashlib.sha256()
+    h.update(pd.util.hash_pandas_object(X_tr, index=False).to_numpy().tobytes())
+    h.update(pd.util.hash_pandas_object(y_tr, index=False).to_numpy().tobytes())
+    h.update(json.dumps([RF_GRID, XGB_SPACE, XGB_N_ITER], sort_keys=True, default=str).encode())
+    return h.hexdigest()
+
+
+def get_tuning(X_tr, y_tr, retune=False):
+    """Load cached tuning (rf_tuned.pkl, xgb_tuned.pkl, tuning_results.json) or run the searches."""
+    fp = _fingerprint(X_tr, y_tr)
+    cached = all(os.path.exists(p) for p in [RF_TUNED_PATH, XGB_TUNED_PATH, TUNING_RESULTS_PATH])
+    if cached and not retune:
+        res = json.load(open(TUNING_RESULTS_PATH, encoding="utf-8"))
+        if res.get("fingerprint") == fp:
+            print("tuning: loaded cached results (use --retune to re-run the searches)")
+            return (CachedSearch(joblib.load(RF_TUNED_PATH), res["rf"]["best_params"], res["rf"]["best_score"],
+                                 res["rf"]["n_candidates"]),
+                    CachedSearch(joblib.load(XGB_TUNED_PATH), res["xgb"]["best_params"], res["xgb"]["best_score"],
+                                 res["xgb"]["n_candidates"]))
+        print("tuning: cache does not match the current data or search spaces; re-running the searches")
+    rf, xgb = run_tuning(X_tr, y_tr)
+    out = {"fingerprint": fp}
+    for key, srch in [("rf", rf), ("xgb", xgb)]:
+        out[key] = {"best_params": srch.best_params_, "best_score": float(srch.best_score_),
+                    "n_candidates": len(srch.cv_results_["params"])}
+    joblib.dump(rf.best_estimator_, RF_TUNED_PATH)
+    joblib.dump(xgb.best_estimator_, XGB_TUNED_PATH)
+    with open(TUNING_RESULTS_PATH, "w", encoding="utf-8") as f:
+        json.dump(out, f, indent=2, default=lambda o: o.item() if hasattr(o, "item") else str(o))
+    print("tuning: searches run and cached")
+    return (CachedSearch(rf.best_estimator_, rf.best_params_, rf.best_score_, out["rf"]["n_candidates"]),
+            CachedSearch(xgb.best_estimator_, xgb.best_params_, xgb.best_score_, out["xgb"]["n_candidates"]))
 
 
 def tuning_section(rf, xgb, X_te, y_te, lr_cv_auc):
@@ -406,7 +456,7 @@ def fairness_section(champ, X_te, y_te, threshold):
     return md, gaps
 
 
-def main():
+def main(retune=False):
     X_tr, X_te, y_tr, y_te = load_split()
     os.makedirs("models", exist_ok=True)
     with open(FEATURE_COLUMNS_PATH, "w", encoding="utf-8") as f:
@@ -424,7 +474,7 @@ def main():
     print(res.round(4).to_string(index=False))
     print("model_v1:", best)
     lr_cv = float(res.loc[res["model"] == "Logistic regression", "cv_auc_mean"].iloc[0])
-    rf, xgb = run_tuning(X_tr, y_tr)
+    rf, xgb = get_tuning(X_tr, y_tr, retune)
     md, champ, champ_name = tuning_section(rf, xgb, X_te, y_te, lr_cv)
     write_section(REPORT_PATH, "tuning", md)
     write_section(REPORT_PATH, "interpretation", interpretation_section(rf.best_estimator_, X_tr, X_te, y_tr, y_te))
@@ -449,4 +499,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    ap = argparse.ArgumentParser(description="Train, tune and evaluate the refund-risk models.")
+    ap.add_argument("--retune", action="store_true", help="re-run GridSearchCV / RandomizedSearchCV")
+    main(retune=ap.parse_args().retune)
