@@ -425,6 +425,33 @@ def hallucination_section():
     return md
 
 
+def rag_vs_finetuning_section(sec_store, df):
+    p01 = next(c["text"] for c in sec_store if c["policy_id"] == "P01")
+    limits = re.findall(r"(\d+) minutes", p01)
+    choice = json.load(open(os.path.join("models", "ticket_classifier_choice.json"), encoding="utf-8"))
+    macro = choice["test_macro_f1"][choice["chosen"]]
+    n_ok = int(df["sem_hit1"].sum())
+    n_train = int((pd.read_csv(os.path.join("data", "processed", "ticket_split.csv"))["split"] == "train").sum())
+    lines = [
+        f"1. The care handbook changes often: for example P01 sets late-delivery credits at {limits[0]} and "
+        f"{limits[1]} minutes, and those limits can be revised at any time.",
+        f"2. With retrieval, editing data/raw/policies.md and re-running src.rag re-embeds all {len(sec_store)} "
+        "policy chunks, and the next answer reflects the change immediately.",
+        "3. Every retrieval answer ends with the policy ID it came from, so a reader can check it against the "
+        "handbook; a fine-tuned model has the text spread across its weights and cannot point to a source.",
+        "4. Retraining or fine-tuning is slow, needs labelled question-and-answer examples for each change, and "
+        "keeps serving the old limits until it is retrained, which is a risk for amounts customers rely on.",
+        f"5. Retrieval is not perfect (top-1 was correct for {n_ok} of {len(df)} labelled questions), but a wrong "
+        "answer is visible with its citation and is fixed by editing text, not by retraining.",
+        f"6. A trained model is the better tool for ticket routing (Part C): the label set is fixed (six "
+        f"categories) and the {choice['name']} learned it from {n_train} labelled training tickets, reaching a test macro-F1 of "
+        f"{macro:.4f}, and there is no document to quote for it.",
+        "7. Refund-risk scoring (Part B) is the same kind of task: a numeric prediction learned from many labelled "
+        "orders, which no policy paragraph can answer.",
+    ]
+    return "## RAG versus fine-tuning\n\n" + "\n".join(lines) + "\n"
+
+
 def main():
     text = read_handbook()
     write_section(REPORT_PATH, "chunking", chunking_section(text))
@@ -434,6 +461,7 @@ def main():
     write_section(REPORT_PATH, "hallucination", hallucination_section())
     df = evaluate(sec_store, fix_store, section_chunks(text))
     write_section(REPORT_PATH, "retrieval_eval", evaluation_section(df))
+    write_section(REPORT_PATH, "rag_vs_finetuning", rag_vs_finetuning_section(sec_store, df))
     print("sections written:", REPORT_PATH)
 
 

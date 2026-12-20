@@ -203,3 +203,15 @@ Limitation: MIN_SCORE was tuned on these same 15 queries, so the clean separatio
 - Out-of-scope questions answered with exactly "No policy found for this question.": 3 of 3 (asserted).
 - The 2 remaining in-scope answers are confident but cite the wrong policy: the threshold cannot catch retrieval errors where the top-1 score is high, only out-of-scope questions with low scores.
 <!-- END hallucination -->
+
+<!-- BEGIN rag_vs_finetuning -->
+## RAG versus fine-tuning
+
+1. The care handbook changes often: for example P01 sets late-delivery credits at 30 and 60 minutes, and those limits can be revised at any time.
+2. With retrieval, editing data/raw/policies.md and re-running src.rag re-embeds all 12 policy chunks, and the next answer reflects the change immediately.
+3. Every retrieval answer ends with the policy ID it came from, so a reader can check it against the handbook; a fine-tuned model has the text spread across its weights and cannot point to a source.
+4. Retraining or fine-tuning is slow, needs labelled question-and-answer examples for each change, and keeps serving the old limits until it is retrained, which is a risk for amounts customers rely on.
+5. Retrieval is not perfect (top-1 was correct for 10 of 12 labelled questions), but a wrong answer is visible with its citation and is fixed by editing text, not by retraining.
+6. A trained model is the better tool for ticket routing (Part C): the label set is fixed (six categories) and the MiniLM embeddings + PyTorch MLP learned it from 720 labelled training tickets, reaching a test macro-F1 of 0.9778, and there is no document to quote for it.
+7. Refund-risk scoring (Part B) is the same kind of task: a numeric prediction learned from many labelled orders, which no policy paragraph can answer.
+<!-- END rag_vs_finetuning -->
