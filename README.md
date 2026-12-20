@@ -28,13 +28,13 @@ Ordered commands (later Parts are added as they are built):
 generate_data writes data/raw/. src.data writes the raw audit (docs/data_audit.md). src.eda writes
 docs/eda_findings.md. src.features writes the cleaned and feature tables in data/processed/,
 models/preprocess_stats.json and the Cleaning decisions section of docs/data_audit.md.
+src.segments writes the customer segments, data/processed/orders_model.csv, models/segmenter.pkl and the
+segments section of docs/modelling_report.md.
 src.train trains, tunes and evaluates the models and writes the remaining sections of docs/modelling_report.md,
 models/model_v1.pkl, model_v2.pkl, feature_columns.json and model_registry.md, and sets RISK_THRESHOLD in src/predict.py.
 The tuning searches are cached in models/rf_tuned.pkl, xgb_tuned.pkl and tuning_results.json; src.train loads them
 (about 40 s instead of about 3 min) and re-runs the searches only with: .venv\Scripts\python.exe -m src.train --retune
 src.predict prints the predict_one vs predict_batch consistency checks.
-src.segments writes the customer segments, data/processed/orders_model.csv, models/segmenter.pkl and the
-segments section of docs/modelling_report.md.
 Run src.data before src.features, because src.data rewrites the audit file first.
 
 ## Repository layout
