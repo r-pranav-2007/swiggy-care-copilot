@@ -21,10 +21,13 @@ Ordered commands (later Parts are added as they are built):
     .venv\Scripts\python.exe -m src.data
     .venv\Scripts\python.exe -m src.eda
     .venv\Scripts\python.exe -m src.features
+    .venv\Scripts\python.exe -m src.segments
 
 generate_data writes data/raw/. src.data writes the raw audit (docs/data_audit.md). src.eda writes
 docs/eda_findings.md. src.features writes the cleaned and feature tables in data/processed/,
 models/preprocess_stats.json and the Cleaning decisions section of docs/data_audit.md.
+src.segments writes the customer segments, data/processed/orders_model.csv, models/segmenter.pkl and the
+segments section of docs/modelling_report.md.
 Run src.data before src.features, because src.data rewrites the audit file first.
 
 ## Repository layout
