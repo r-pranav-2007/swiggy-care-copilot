@@ -264,6 +264,168 @@ def classifier1_section(tickets):
     return md, macro
 
 
+# ---------------------------------------------------------------- sentence embeddings
+EMBEDDINGS_PATH = os.path.join("data", "processed", "ticket_embeddings.npy")
+LABELS_PATH = os.path.join("models", "ticket_labels.json")
+MLP_PATH = os.path.join("models", "ticket_mlp_v1.pt")
+EMBED_MODEL = "all-MiniLM-L6-v2"
+_embedder = None
+
+
+def get_embedder():
+    """Load SentenceTransformer("all-MiniLM-L6-v2") once and cache it at module level."""
+    global _embedder
+    if _embedder is None:
+        from sentence_transformers import SentenceTransformer
+        _embedder = SentenceTransformer(EMBED_MODEL)
+    return _embedder
+
+
+def embed(texts):
+    """Return a (n, 384) numpy array of sentence embeddings."""
+    import numpy as np
+    if isinstance(texts, str):
+        texts = [texts]
+    vecs = np.asarray(get_embedder().encode(list(texts), show_progress_bar=False, convert_to_numpy=True))
+    assert vecs.shape[1] == 384, vecs.shape
+    return vecs
+
+
+def embedding_text(s):
+    """Lightly cleaned (clean_text) but not stemmed, joined by spaces."""
+    return " ".join(clean_text(s))
+
+
+def ticket_embeddings(tickets, path=EMBEDDINGS_PATH):
+    """Embeddings of all tickets, cached to path (regenerated if missing or the wrong size)."""
+    import numpy as np
+    if os.path.exists(path):
+        arr = np.load(path)
+        if arr.shape == (len(tickets), 384):
+            return arr
+    arr = embed([embedding_text(t) for t in tickets["ticket_text"]])
+    assert arr.shape == (len(tickets), 384)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    np.save(path, arr)
+    return arr
+
+
+def make_mlp():
+    from torch import nn
+    return nn.Sequential(nn.Linear(384, 128), nn.ReLU(), nn.Dropout(0.3), nn.Linear(128, 6))
+
+
+def per_class_table(y_true, y_pred, labels):
+    from sklearn.metrics import precision_recall_fscore_support
+    p, r, f, sup = precision_recall_fscore_support(y_true, y_pred, labels=labels, zero_division=0)
+    return pd.DataFrame({"category": labels, "precision": p, "recall": r, "f1": f, "support": sup})
+
+
+def confusion_table(y_true, y_pred, labels):
+    from sklearn.metrics import confusion_matrix
+    cm = confusion_matrix(y_true, y_pred, labels=labels)
+    t = pd.DataFrame(cm, index=[f"actual {l}" for l in labels], columns=[f"pred {l}" for l in labels])
+    return cm, t.rename_axis("").reset_index().to_markdown(index=False)
+
+
+def load_split(tickets):
+    sp = pd.read_csv(SPLIT_PATH).set_index("ticket_id")["split"]
+    mask = tickets["ticket_id"].map(sp)
+    assert mask.notna().all()
+    return (mask == "train").to_numpy(), (mask == "test").to_numpy()
+
+
+def train_mlp(tickets):
+    """Train classifier 2 and return (model, labels, loss_table, predictions/probabilities for all rows)."""
+    import json
+
+    import numpy as np
+    import torch
+    from torch import nn
+
+    torch.manual_seed(42)
+    np.random.seed(42)
+    labels = sorted(tickets["category"].unique())
+    os.makedirs("models", exist_ok=True)
+    with open(LABELS_PATH, "w", encoding="utf-8") as f:
+        json.dump(labels, f, indent=2)
+    y_all = tickets["category"].map({l: i for i, l in enumerate(labels)}).to_numpy()
+    emb = ticket_embeddings(tickets)
+    tr, te = load_split(tickets)
+    X_tr = torch.tensor(emb[tr], dtype=torch.float32)
+    y_tr = torch.tensor(y_all[tr], dtype=torch.long)
+    model = make_mlp()
+    criterion = nn.CrossEntropyLoss()  # applied to raw logits and integer class indices
+    optimizer = torch.optim.Adam(model.parameters(), lr=0.001, weight_decay=1e-4)
+    rows = []
+    model.train()
+    for epoch in range(1, 201):
+        optimizer.zero_grad()
+        logits = model(X_tr)
+        loss = criterion(logits, y_tr)
+        loss.backward()
+        optimizer.step()
+        if epoch % 10 == 0:
+            rows.append({"epoch": epoch, "train_loss": f"{loss.item():.4f}"})
+    torch.save(model.state_dict(), MLP_PATH)
+    model.eval()
+    with torch.no_grad():
+        proba = torch.softmax(model(torch.tensor(emb, dtype=torch.float32)), dim=1).numpy()
+    return model, labels, pd.DataFrame(rows), proba, tr, te
+
+
+def classifier2_section(tickets):
+    from sklearn.metrics import f1_score
+
+    model, labels, loss_tbl, proba, tr, te = train_mlp(tickets)
+    pred = pd.Series([labels[i] for i in proba.argmax(axis=1)], index=tickets.index)
+    y = tickets["category"]
+    te_t = per_class_table(y[te], pred[te], labels)
+    tr_t = per_class_table(y[tr], pred[tr], labels)
+    macro_te = f1_score(y[te], pred[te], average="macro")
+    macro_tr = f1_score(y[tr], pred[tr], average="macro")
+    cm, cm_md = confusion_table(y[te], pred[te], labels)
+    assert (cm.sum(axis=1) == 30).all(), cm.sum(axis=1)
+    per = te_t.copy()
+    per["train_f1"] = tr_t["f1"]
+    for c in ["precision", "recall", "f1", "train_f1"]:
+        per[c] = per[c].map(lambda v: f"{v:.4f}")
+    first, last = float(loss_tbl["train_loss"].iloc[0]), float(loss_tbl["train_loss"].iloc[-1])
+    late_drop = float(loss_tbl["train_loss"].iloc[-5]) - last
+    gap = macro_tr - macro_te
+    curve = (f"The training loss falls from {first:.4f} at epoch 10 to {last:.4f} at epoch 200 "
+             f"(it still dropped by {late_drop:.4f} over the last 40 epochs), which shows the network keeps fitting "
+             "the training rows and has not diverged.")
+    verdict = (f"Macro-F1 is {macro_tr:.4f} on the training part and {macro_te:.4f} on the test part, a gap of "
+               f"{gap:.4f}, which {'suggests mild overfitting' if gap > 0.05 else 'does not suggest overfitting'} "
+               "(rule: gap > 0.05).")
+    md = "\n".join([
+        "## Classifier 2: sentence embeddings + PyTorch network\n",
+        "Input text is clean_text(ticket) joined by spaces (lightly cleaned, not stemmed), embedded with "
+        f"{EMBED_MODEL}; the matrix has 384 columns (asserted) and is cached in "
+        "data/processed/ticket_embeddings.npy. Same split as Classifier 1 (data/processed/ticket_split.csv): "
+        f"{int(tr.sum())} train and {int(te.sum())} test tickets. Label order is saved in models/ticket_labels.json.\n",
+        "Network: Linear(384, 128) -> ReLU -> Dropout(0.3) -> Linear(128, 6), raw logits, nn.CrossEntropyLoss on "
+        "integer class indices. Optimiser: Adam, learning rate 0.001, weight_decay 1e-4. 200 epochs, full batch, "
+        "model.train() during training, five-step loop per epoch (zero_grad, forward, loss, backward, step); "
+        "torch.manual_seed(42) and np.random.seed(42).\n",
+        "Regularization: dropout 0.3 and weight decay 1e-4, because there are only 720 training rows against "
+        "384 input dimensions, so an unregularised network would memorise the training tickets.\n",
+        "### Training loss every 10 epochs\n",
+        loss_tbl.to_markdown(index=False, disable_numparse=True) + "\n",
+        "### Evaluation (model.eval(), torch.no_grad())\n",
+        "Per-class metrics on the test set, with the per-class training F1 for comparison:\n",
+        per.to_markdown(index=False, disable_numparse=True) + "\n",
+        f"Test macro-F1: {macro_te:.4f}. Train macro-F1: {macro_tr:.4f}.\n",
+        "Test confusion matrix (rows actual, columns predicted; each row sums to 30, asserted):\n",
+        cm_md + "\n",
+        "### Overfitting\n",
+        curve + " " + verdict + "\n",
+        "Weights (state_dict) are saved to models/ticket_mlp_v1.pt.\n",
+    ])
+    return md, macro_te
+
+
 def main():
     tickets = read_tickets(TICKETS_PATH)
     write_section(REPORT_PATH, "cleaning", cleaning_section(tickets))
@@ -272,6 +434,9 @@ def main():
     md, macro = classifier1_section(tickets)
     write_section(REPORT_PATH, "classifier1", md)
     print("classifier 1 macro-F1:", round(macro, 4))
+    md2, macro2 = classifier2_section(tickets)
+    write_section(REPORT_PATH, "classifier2", md2)
+    print("classifier 2 macro-F1:", round(macro2, 4))
 
 
 if __name__ == "__main__":

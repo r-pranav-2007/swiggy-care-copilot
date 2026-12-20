@@ -124,3 +124,70 @@ Macro-F1: 0.9500.
 
 Each row sums to 30 and macro-F1 is at least 0.85 (both asserted). The fitted pipeline is saved as models/ticket_tfidf_v1.pkl; it reloads in a fresh Python process and predicts the same labels as the in-memory pipeline for the first 5 tickets.
 <!-- END classifier1 -->
+
+<!-- BEGIN classifier2 -->
+## Classifier 2: sentence embeddings + PyTorch network
+
+Input text is clean_text(ticket) joined by spaces (lightly cleaned, not stemmed), embedded with all-MiniLM-L6-v2; the matrix has 384 columns (asserted) and is cached in data/processed/ticket_embeddings.npy. Same split as Classifier 1 (data/processed/ticket_split.csv): 720 train and 180 test tickets. Label order is saved in models/ticket_labels.json.
+
+Network: Linear(384, 128) -> ReLU -> Dropout(0.3) -> Linear(128, 6), raw logits, nn.CrossEntropyLoss on integer class indices. Optimiser: Adam, learning rate 0.001, weight_decay 1e-4. 200 epochs, full batch, model.train() during training, five-step loop per epoch (zero_grad, forward, loss, backward, step); torch.manual_seed(42) and np.random.seed(42).
+
+Regularization: dropout 0.3 and weight decay 1e-4, because there are only 720 training rows against 384 input dimensions, so an unregularised network would memorise the training tickets.
+
+### Training loss every 10 epochs
+
+| epoch   | train_loss   |
+|:--------|:-------------|
+| 10      | 1.6920       |
+| 20      | 1.5258       |
+| 30      | 1.3056       |
+| 40      | 1.0541       |
+| 50      | 0.7939       |
+| 60      | 0.5840       |
+| 70      | 0.4320       |
+| 80      | 0.3386       |
+| 90      | 0.2685       |
+| 100     | 0.2252       |
+| 110     | 0.1912       |
+| 120     | 0.1649       |
+| 130     | 0.1493       |
+| 140     | 0.1277       |
+| 150     | 0.1181       |
+| 160     | 0.1032       |
+| 170     | 0.0982       |
+| 180     | 0.0901       |
+| 190     | 0.0898       |
+| 200     | 0.0757       |
+
+### Evaluation (model.eval(), torch.no_grad())
+
+Per-class metrics on the test set, with the per-class training F1 for comparison:
+
+| category              | precision   | recall   | f1     | support   | train_f1   |
+|:----------------------|:------------|:---------|:-------|:----------|:-----------|
+| app_or_account        | 0.9375      | 1.0000   | 0.9677 | 30        | 0.9917     |
+| food_quality          | 1.0000      | 0.9667   | 0.9831 | 30        | 1.0000     |
+| late_delivery         | 1.0000      | 0.9667   | 0.9831 | 30        | 0.9874     |
+| payment_failure       | 1.0000      | 1.0000   | 1.0000 | 30        | 0.9958     |
+| refund_status         | 0.9655      | 0.9333   | 0.9492 | 30        | 0.9917     |
+| wrong_or_missing_item | 0.9677      | 1.0000   | 0.9836 | 30        | 1.0000     |
+
+Test macro-F1: 0.9778. Train macro-F1: 0.9944.
+
+Test confusion matrix (rows actual, columns predicted; each row sums to 30, asserted):
+
+|                              |   pred app_or_account |   pred food_quality |   pred late_delivery |   pred payment_failure |   pred refund_status |   pred wrong_or_missing_item |
+|:-----------------------------|----------------------:|--------------------:|---------------------:|-----------------------:|---------------------:|-----------------------------:|
+| actual app_or_account        |                    30 |                   0 |                    0 |                      0 |                    0 |                            0 |
+| actual food_quality          |                     0 |                  29 |                    0 |                      0 |                    1 |                            0 |
+| actual late_delivery         |                     1 |                   0 |                   29 |                      0 |                    0 |                            0 |
+| actual payment_failure       |                     0 |                   0 |                    0 |                     30 |                    0 |                            0 |
+| actual refund_status         |                     1 |                   0 |                    0 |                      0 |                   28 |                            1 |
+| actual wrong_or_missing_item |                     0 |                   0 |                    0 |                      0 |                    0 |                           30 |
+
+### Overfitting
+
+The training loss falls from 1.6920 at epoch 10 to 0.0757 at epoch 200 (it still dropped by 0.0275 over the last 40 epochs), which shows the network keeps fitting the training rows and has not diverged. Macro-F1 is 0.9944 on the training part and 0.9778 on the test part, a gap of 0.0167, which does not suggest overfitting (rule: gap > 0.05).
+
+Weights (state_dict) are saved to models/ticket_mlp_v1.pt.
+<!-- END classifier2 -->
