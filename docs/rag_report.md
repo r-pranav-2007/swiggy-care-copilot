@@ -108,3 +108,56 @@ Cells show the top-1 chunk, its score (cosine similarity, or number of matched q
 | 1   | My food reached after an hour, do I get anything for the wait? | P01       | P04              | yes                       | "food reached after an hour" overlaps P04's "food ... within 1 hour of delivery", while P01 states its limits in minutes ("30 minutes or more after the promised ETA") and never mentions food; the correct policy is still second (hit@3).                             |
 | 12  | Nobody solved my issue for three days, who do I talk to?       | P12       | P03              | no                        | "three days ... who do I talk to" has no counterpart in P12, which says "48 hours" and "senior care executive"; the days-vs-hours unit mismatch and the generic complaint wording let P03 (care handling a reported problem) score higher, and P12 is not in the top 3. |
 <!-- END retrieval_eval -->
+
+<!-- BEGIN prompt_llm -->
+## Prompt builder and mock LLM
+
+build_prompt(query, chunks, history=None, sufficient=True) returns one string with the labelled sections Goal, Context, Constraint, Format, Example and Question, in that order. The static sections (Goal, Constraint, Format, Example) live in prompts/system_prompt.md and are read from there. Each context chunk is one line prefixed with its source tag ([P05], or [MEMORY]); a newline inside a chunk is shown as " | ". When the context is insufficient the Context section is exactly "CONTEXT: INSUFFICIENT". History, if given, follows the chunks under "Conversation so far:".
+
+mock_llm(prompt) is plain deterministic Python with no network access. It answers only from the first context line (heading removed, first two sentences, under 80 words) and ends with that line's tag; for an insufficient context it returns exactly "No policy found for this question.". Calling it twice on the same prompt gave identical output (asserted).
+
+### One full prompt (question: "Amount debited from my UPI but the order did not go through")
+
+```
+## Goal
+You are the Swiggy Care assistant. Answer the customer's question using only the policy text or the remembered facts given in the Context section.
+
+## Context
+[P05] ## P05 - Failed Payments with Amount Deducted | If money is deducted but the order is not confirmed, the amount is reversed automatically within 48 hours. If the reversal has not appeared after 48 hours, the customer should contact care with the transaction reference.
+[P06] ## P06 - Cash on Delivery Rules | Cash on Delivery is available only for orders up to 2000 INR. Orders above 2000 INR must be paid online. Customers with repeated refused deliveries may lose the cash option.
+[P07] ## P07 - Order Cancellation | An order can be cancelled free of charge within 60 seconds of placing it. After the restaurant accepts the order, a cancellation fee equal to 50 percent of the order value applies. Once the order is picked up it cannot be cancelled.
+
+## Constraint
+- Answer only from the Context; do not use outside knowledge and do not invent rules, amounts or time limits.
+- Cite the source tag of the context line you used: the policy ID (for example P05) or MEMORY.
+- If the Context does not contain the answer, say so plainly with exactly: No policy found for this question.
+- Keep the answer under 80 words.
+
+## Format
+Reply with exactly this layout and nothing else:
+<answer sentence(s)> [<TAG>]
+where <TAG> is the policy ID (for example P05) or MEMORY of the context line used.
+
+## Example
+Example 1 (answers with a citation)
+Context: [P05] If money is deducted but the order is not confirmed, the amount is reversed automatically within 48 hours.
+Question: My money was debited but the order failed, what happens?
+Answer: If money is deducted but the order is not confirmed, the amount is reversed automatically within 48 hours. [P05]
+
+Example 2 (refuses because no policy applies)
+Context: CONTEXT: INSUFFICIENT
+Question: What is the capital of Australia?
+Answer: No policy found for this question.
+
+## Question
+Amount debited from my UPI but the order did not go through
+```
+
+mock_llm output:
+
+```
+If money is deducted but the order is not confirmed, the amount is reversed automatically within 48 hours. If the reversal has not appeared after 48 hours, the customer should contact care with the transaction reference. [P05]
+```
+
+With sufficient=False the same question returns exactly: No policy found for this question.
+<!-- END prompt_llm -->

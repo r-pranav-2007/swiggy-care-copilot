@@ -25,6 +25,7 @@ Ordered commands (later Parts are added as they are built):
     .venv\Scripts\python.exe -m src.train
     .venv\Scripts\python.exe -m src.predict
     .venv\Scripts\python.exe -m src.text
+    .venv\Scripts\python.exe -m src.llm
     .venv\Scripts\python.exe -m src.rag
 
 generate_data writes data/raw/. src.data writes the raw audit (docs/data_audit.md). src.eda writes
@@ -39,6 +40,7 @@ The tuning searches are cached in models/rf_tuned.pkl, xgb_tuned.pkl and tuning_
 src.predict prints the predict_one vs predict_batch consistency checks.
 src.text writes docs/text_report.md (Part C: cleaning, BoW and TF-IDF, class balance, both classifiers, comparison and error analysis),
 models/ticket_tfidf_v1.pkl, ticket_mlp_v1.pt, ticket_labels.json, ticket_classifier_choice.json and data/processed/ticket_split.csv, ticket_embeddings.npy.
+src.llm writes prompts/system_prompt.md and runs the mock LLM self-tests; src.rag writes docs/rag_report.md and the policy stores in data/processed/.
 Run src.data before src.features, because src.data rewrites the audit file first.
 
 ## Repository layout

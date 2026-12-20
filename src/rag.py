@@ -299,14 +299,60 @@ def evaluation_section(df):
     return md
 
 
+MIN_SCORE = 0.0  # placeholder; set from the hallucination check in the next step
+
+
+def answer(query):
+    """retrieve(k=3) -> sufficient = top-1 score >= MIN_SCORE -> build_prompt -> mock_llm."""
+    from src.llm import build_prompt, mock_llm
+    top = retrieve(query, k=3)
+    sufficient = top[0]["score"] >= MIN_SCORE
+    chunks = [{"tag": r["policy_id"], "text": r["text"]} for r in top]
+    prompt = build_prompt(query, chunks, sufficient=sufficient)
+    return {"answer": mock_llm(prompt), "top1_policy": top[0]["policy_id"], "top1_score": top[0]["score"],
+            "sufficient": bool(sufficient)}
+
+
+def prompt_section():
+    from src.llm import REFUSAL, STATIC_PROMPT, build_prompt, mock_llm
+    q = "Amount debited from my UPI but the order did not go through"
+    top = retrieve(q, k=3)
+    chunks = [{"tag": r["policy_id"], "text": r["text"]} for r in top]
+    prompt = build_prompt(q, chunks)
+    a1, a2 = mock_llm(prompt), mock_llm(prompt)
+    assert a1 == a2
+    refusal = mock_llm(build_prompt("What is the capital of Australia?", chunks, sufficient=False))
+    assert refusal == REFUSAL
+    md = "\n".join([
+        "## Prompt builder and mock LLM\n",
+        "build_prompt(query, chunks, history=None, sufficient=True) returns one string with the labelled sections "
+        "Goal, Context, Constraint, Format, Example and Question, in that order. The static sections (Goal, "
+        "Constraint, Format, Example) live in prompts/system_prompt.md and are read from there. Each context "
+        "chunk is one line prefixed with its source tag ([P05], or [MEMORY]); a newline inside a chunk is shown "
+        "as \" | \". When the context is insufficient the Context section is exactly \"CONTEXT: INSUFFICIENT\". "
+        "History, if given, follows the chunks under \"Conversation so far:\".\n",
+        "mock_llm(prompt) is plain deterministic Python with no network access. It answers only from the first "
+        "context line (heading removed, first two sentences, under 80 words) and ends with that line's tag; for an "
+        "insufficient context it returns exactly \"" + REFUSAL + "\". Calling it twice on the same prompt gave "
+        "identical output (asserted).\n",
+        f"### One full prompt (question: \"{q}\")\n",
+        "```\n" + prompt + "\n```\n",
+        "mock_llm output:\n",
+        "```\n" + a1 + "\n```\n",
+        f"With sufficient=False the same question returns exactly: {refusal}\n",
+    ])
+    return md
+
+
 def main():
     text = read_handbook()
     write_section(REPORT_PATH, "chunking", chunking_section(text))
     sec_store, fix_store, v_sec, v_fix = build_stores(text)
     write_section(REPORT_PATH, "embeddings_store", embeddings_section(v_sec, v_fix, sec_store, fix_store))
+    write_section(REPORT_PATH, "prompt_llm", prompt_section())
     df = evaluate(sec_store, fix_store, section_chunks(text))
     write_section(REPORT_PATH, "retrieval_eval", evaluation_section(df))
-    print(open(REPORT_PATH, encoding="utf-8").read().split("<!-- BEGIN retrieval_eval -->")[1])
+    print("sections written:", REPORT_PATH)
 
 
 if __name__ == "__main__":
