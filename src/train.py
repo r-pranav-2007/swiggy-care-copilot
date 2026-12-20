@@ -4,7 +4,12 @@ import os
 
 import numpy as np
 import pandas as pd
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (accuracy_score, confusion_matrix, f1_score, precision_score,
+                             recall_score, roc_auc_score)
 from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 
 from src.features import DISTANCE_LABELS
 from src.report_utils import write_section
@@ -46,6 +51,49 @@ def split_section(y_tr, y_te):
     return md, t
 
 
+def make_logreg():
+    """Scaler is fitted on the training data only (inside the pipeline); no class weighting."""
+    return Pipeline([("scaler", StandardScaler()),
+                     ("clf", LogisticRegression(max_iter=2000, random_state=RANDOM_STATE))])
+
+
+def test_metrics(model, X_te, y_te, threshold=0.5):
+    proba = model.predict_proba(X_te)[:, 1]
+    pred = (proba >= threshold).astype(int)
+    return {"precision": precision_score(y_te, pred, zero_division=0),
+            "recall": recall_score(y_te, pred), "f1": f1_score(y_te, pred),
+            "roc_auc": roc_auc_score(y_te, proba)}
+
+
+def confusion_md(y_true, pred):
+    cm = confusion_matrix(y_true, pred, labels=[0, 1])
+    t = pd.DataFrame(cm, index=["actual 0", "actual 1"], columns=["predicted 0", "predicted 1"])
+    return t.rename_axis("").reset_index().to_markdown(index=False)
+
+
+def baselines_section(X_tr, X_te, y_tr, y_te):
+    acc = accuracy_score(y_te, np.zeros(len(y_te), dtype=int))
+    lr = make_logreg().fit(X_tr, y_tr)
+    m = test_metrics(lr, X_te, y_te)
+    pred = lr.predict(X_te)
+    md = "\n".join([
+        "## Baselines\n",
+        "### Always predict no refund\n",
+        f"Test accuracy of a model that always predicts \"no refund\": {acc:.4f} "
+        f"({int((y_te == 0).sum())} of {len(y_te)} test orders), while it catches 0 of "
+        f"{int(y_te.sum())} refunds.\n",
+        f"Accuracy is a poor measure here because only {y_te.mean() * 100:.2f}% of orders are refunds, so a "
+        f"model that never flags anything already scores {acc * 100:.2f}% accuracy. The cost of the problem "
+        "sits entirely in the minority class, which accuracy barely sees, so precision, recall, F1 and ROC AUC "
+        "are used instead.\n",
+        "### Logistic regression (StandardScaler + LogisticRegression, max_iter=2000, no class weighting)\n",
+        "Test-set confusion matrix at threshold 0.5:\n",
+        confusion_md(y_te, pred) + "\n",
+        pd.DataFrame([m]).round(4).to_markdown(index=False) + "\n",
+    ])
+    return md, m, acc
+
+
 def main():
     X_tr, X_te, y_tr, y_te = load_split()
     os.makedirs("models", exist_ok=True)
@@ -55,6 +103,10 @@ def main():
     write_section(REPORT_PATH, "split", md)
     print(t.to_string(index=False))
     print("features:", X_tr.shape[1])
+    md, m, acc = baselines_section(X_tr, X_te, y_tr, y_te)
+    write_section(REPORT_PATH, "baselines", md)
+    print("always-no-refund accuracy:", round(acc, 4))
+    print({k: round(v, 4) for k, v in m.items()})
 
 
 if __name__ == "__main__":

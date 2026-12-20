@@ -40,3 +40,26 @@ Means are per customer; refund rate is order-level (refund_requested = 1 as a pe
 | train  | 3200   | 2858            | 342          | 10.688            |
 | test   | 800    | 715             | 85           | 10.625            |
 <!-- END split -->
+
+<!-- BEGIN baselines -->
+## Baselines
+
+### Always predict no refund
+
+Test accuracy of a model that always predicts "no refund": 0.8938 (715 of 800 test orders), while it catches 0 of 85 refunds.
+
+Accuracy is a poor measure here because only 10.62% of orders are refunds, so a model that never flags anything already scores 89.38% accuracy. The cost of the problem sits entirely in the minority class, which accuracy barely sees, so precision, recall, F1 and ROC AUC are used instead.
+
+### Logistic regression (StandardScaler + LogisticRegression, max_iter=2000, no class weighting)
+
+Test-set confusion matrix at threshold 0.5:
+
+|          |   predicted 0 |   predicted 1 |
+|:---------|--------------:|--------------:|
+| actual 0 |           713 |             2 |
+| actual 1 |            67 |            18 |
+
+|   precision |   recall |     f1 |   roc_auc |
+|------------:|---------:|-------:|----------:|
+|         0.9 |   0.2118 | 0.3429 |    0.7934 |
+<!-- END baselines -->
