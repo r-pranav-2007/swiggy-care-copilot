@@ -28,6 +28,8 @@ SEGMENT_IDS = [0, 1, 2]
 TARGET = "refund_requested"
 DROP_COLS = ["order_id", "customer_id", TARGET]
 MODEL_V1_PATH = os.path.join("models", "model_v1.pkl")
+REGISTRY_PATH = os.path.join("models", "model_registry.md")
+REGISTRY_DATE = "2026-12-21"
 PREDICT_PATH = os.path.join("src", "predict.py")
 FP_COST_INR, FN_COST_INR = 15, 120
 THRESHOLDS = [0.2, 0.3, 0.4, 0.5]
@@ -312,6 +314,45 @@ def interpretation_section(rf_best, X_tr, X_te, y_tr, y_te):
     return md
 
 
+def registry_table(X_te, y_te):
+    """One row per saved version, read back from the .pkl files so the registry matches the files."""
+    rows = []
+    for ver, path in [("v1", MODEL_V1_PATH), ("v2", MODEL_V2_PATH)]:
+        mdl = joblib.load(path)
+        m = test_metrics(mdl, X_te, y_te)
+        est = mdl.named_steps["clf"] if hasattr(mdl, "named_steps") else mdl
+        keys = (["C", "max_iter", "solver"] if isinstance(est, LogisticRegression) else
+                ["n_estimators", "learning_rate", "max_depth", "subsample", "colsample_bytree",
+                 "min_child_weight", "reg_lambda"])
+        params = est.get_params()
+        hp = ", ".join(f"{k}={params[k]}" for k in keys if k in params and params[k] is not None)
+        mtype = ("StandardScaler + LogisticRegression" if isinstance(est, LogisticRegression)
+                 else type(est).__name__ + " (tuned, RandomizedSearchCV)")
+        rows.append({"version": ver, "file": os.path.basename(path),
+                     "training_data_file": "data/processed/orders_model.csv (80% train part)",
+                     "model_type": mtype, "key_hyperparameters": hp,
+                     "test_roc_auc": f"{m['roc_auc']:.4f}", "test_f1": f"{m['f1']:.4f}", "date": REGISTRY_DATE})
+    return pd.DataFrame(rows)
+
+
+def versioning_section(X_te, y_te, check_lines, all_ok):
+    reg = registry_table(X_te, y_te)
+    table = reg.to_markdown(index=False, disable_numparse=True)
+    with open(REGISTRY_PATH, "w", encoding="utf-8") as f:
+        f.write("# Model Registry\n\nTest ROC AUC and F1 are at threshold 0.5 on the 20% hold-out test set. "
+                f"Operating threshold for risk flags: RISK_THRESHOLD in src/predict.py.\n\n{table}\n")
+    md = "\n".join([
+        "## Model versioning\n",
+        "Models are saved with joblib; src/predict.py provides load_model(version), predict_one(order_dict) and "
+        "predict_batch(input_csv, output_csv). The registry (models/model_registry.md) is written by code:\n",
+        table + "\n",
+        "### Consistency checks (python -m src.predict)\n",
+        "\n".join(f"- {l}" for l in check_lines) + "\n",
+        "All checks passed.\n" if all_ok else "SOME CHECKS FAILED.\n",
+    ])
+    return md
+
+
 GAP_RULE = 0.10
 
 
@@ -400,6 +441,11 @@ def main():
     md_f, gaps = fairness_section(champ, X_te, y_te, predict.RISK_THRESHOLD)
     write_section(REPORT_PATH, "fairness", md_f)
     print(md_f)
+    checks, all_ok = predict.run_checks()
+    assert all_ok, checks
+    md_v = versioning_section(X_te, y_te, checks, all_ok)
+    write_section(REPORT_PATH, "versioning", md_v)
+    print(md_v)
 
 
 if __name__ == "__main__":

@@ -195,3 +195,27 @@ The share of orders predicted risky is higher in Tier-2 (0.2048 vs 0.1199 in Met
 
 The recall gap is not acceptable under this rule (Tier-2 recall 0.5556 vs Metro 0.4179, so Tier-2 refunds are caught more often). Mitigation I would try: choose a separate decision threshold for each city tier to equalise recall, selecting the thresholds on a validation split (not the test set) and re-checking the gaps on the test set.
 <!-- END fairness -->
+
+<!-- BEGIN versioning -->
+## Model versioning
+
+Models are saved with joblib; src/predict.py provides load_model(version), predict_one(order_dict) and predict_batch(input_csv, output_csv). The registry (models/model_registry.md) is written by code:
+
+| version   | file         | training_data_file                               | model_type                                | key_hyperparameters                                                                                                      | test_roc_auc   | test_f1   | date       |
+|:----------|:-------------|:-------------------------------------------------|:------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------|:---------------|:----------|:-----------|
+| v1        | model_v1.pkl | data/processed/orders_model.csv (80% train part) | StandardScaler + LogisticRegression       | C=1.0, max_iter=2000, solver=lbfgs                                                                                       | 0.7934         | 0.3429    | 2026-12-21 |
+| v2        | model_v2.pkl | data/processed/orders_model.csv (80% train part) | XGBClassifier (tuned, RandomizedSearchCV) | n_estimators=100, learning_rate=0.05, max_depth=3, subsample=0.7, colsample_bytree=0.7, min_child_weight=1, reg_lambda=5 | 0.7862         | 0.3462    | 2026-12-21 |
+
+### Consistency checks (python -m src.predict)
+
+- load_model('v1') loaded: Pipeline
+- load_model('v2') loaded: XGBClassifier
+- load_model('v3') raises ValueError: OK
+- v1: max |predict_batch - predict_one| over 20 orders = 5.55e-17 (OK, tolerance 1e-9)
+- v2: max |predict_batch - predict_one| over 20 orders = 0.00e+00 (OK, tolerance 1e-9)
+- is_high_value_order recomputed from IQR fences when missing: diff 0.00e+00 (OK)
+- order_date as DD-MM-YYYY string equals ISO string: diff 0.00e+00 (OK)
+- unknown customer_id C9999: segment assigned by segmenter = 1, probability = 0.0442 (OK)
+
+All checks passed.
+<!-- END versioning -->
