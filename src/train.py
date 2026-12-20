@@ -332,13 +332,19 @@ def interpretation_section(rf_best, X_tr, X_te, y_tr, y_te):
     lead = list(top.index[:3])
     delay_lead = [f for f in lead if f in DELAY_FEATURES]
     rating_rank = (list(top.index).index("restaurant_rating") + 1) if "restaurant_rating" in top.index else None
-    sense = (f"The three most important features are {', '.join(lead)}"
-             + (f"; the delay-related {', '.join(delay_lead)} lead, which makes business sense because a late "
-                "delivery is the most direct cause of a refund request. " if delay_lead else
-                "; none of them is a delay measure, which is surprising for refunds driven by late delivery. ")
-             + (f"restaurant_rating ranks {rating_rank} of the top 10, which also fits: poorly rated restaurants "
-                "produce more complaints." if rating_rank else
-                "restaurant_rating is not in the top 10, which is surprising."))
+    if len(delay_lead) == len(lead):
+        lead_txt = (f"The three most important features are {', '.join(lead)}, all delay measures, which makes "
+                    "business sense because a late delivery is the most direct cause of a refund request. ")
+    elif delay_lead:
+        lead_txt = (f"The three most important features are {', '.join(lead)}; {', '.join(delay_lead)} "
+                    f"{'is a delay measure' if len(delay_lead) == 1 else 'are delay measures'}, which makes "
+                    "business sense because a late delivery is the most direct cause of a refund request. ")
+    else:
+        lead_txt = (f"The three most important features are {', '.join(lead)}; none is a delay measure, which is "
+                    "surprising for refunds driven by late delivery. ")
+    sense = lead_txt + (f"restaurant_rating ranks {rating_rank} of the top 10, which also fits: poorly rated "
+                        "restaurants produce more complaints." if rating_rank else
+                        "restaurant_rating is not in the top 10, which is surprising.")
     noise_sentence = (f"Features in the top 10 with no real signal (mean - 2 x std <= 0 on test ROC AUC drop): "
                       f"{', '.join(noise)}." if noise else
                       "Every one of the top 10 features has mean - 2 x std above 0, so none is flagged as noise.")

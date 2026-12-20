@@ -166,7 +166,7 @@ Top 10 impurity importances, with permutation importance on the test set (scorin
 | order_hour           | 0.0089                | -0.0025              | 0.001               | yes              |
 | items_count          | 0.0084                | 0.0005               | 0.0007              | yes              |
 
-The three most important features are delay_min, delay_ratio, actual_delivery_min; the delay-related delay_min, delay_ratio, actual_delivery_min lead, which makes business sense because a late delivery is the most direct cause of a refund request. restaurant_rating ranks 4 of the top 10, which also fits: poorly rated restaurants produce more complaints.
+The three most important features are delay_min, delay_ratio, actual_delivery_min, all delay measures, which makes business sense because a late delivery is the most direct cause of a refund request. restaurant_rating ranks 4 of the top 10, which also fits: poorly rated restaurants produce more complaints.
 
 Features in the top 10 with no real signal (mean - 2 x std <= 0 on test ROC AUC drop): delivery_distance_km, promised_eta_min, value_per_item, order_value_inr, order_hour, items_count.
 <!-- END interpretation -->
