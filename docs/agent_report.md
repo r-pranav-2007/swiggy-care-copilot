@@ -49,3 +49,45 @@ The buffer view never exceeded 150 tokens (maximum 149). Older turns were first 
 
 Turn 12 recalled turn 6 ("How do I change my registered mobile number?") with cosine similarity 0.5552. Turns 4 to 10 cite P02, P08, P09, P11, P10, P07, P06 respectively (asserted).
 <!-- END session -->
+
+<!-- BEGIN scenarios -->
+## Scenario evaluation
+
+Eight single-message scenarios, each with a fresh Memory session.
+
+| #   | message                                         | rule   | tools called                                                     | delay (min)   | compensation (INR)   | cited policy   | expected                                                               | match   |
+|:----|:------------------------------------------------|:-------|:-----------------------------------------------------------------|:--------------|:---------------------|:---------------|:-----------------------------------------------------------------------|:--------|
+| 1   | ORD000266 was delivered so late, what do I get? | R3     | get_order_details, check_delay_compensation, predict_refund_risk | 104           | 100                  | P01            | delay 104, INR 100, policy P01                                         | yes     |
+| 2   | Order ORD000047 arrived late                    | R3     | get_order_details, check_delay_compensation, predict_refund_risk | 58            | 50                   | P01            | delay 58, INR 50, policy P01                                           | yes     |
+| 3   | ORD000009 reached after a long wait             | R3     | get_order_details, check_delay_compensation, predict_refund_risk | 30            | 50                   | P01            | delay 30, INR 50, policy P01                                           | yes     |
+| 4   | ORD000001 was a bit late                        | R3     | get_order_details, check_delay_compensation, predict_refund_risk | 29            | 0                    | P01            | delay 29, INR 0                                                        | yes     |
+| 5   | ORD000002 was fine, just checking the status    | R3     | get_order_details, check_delay_compensation, predict_refund_risk | 8             | 0                    | P01            | delay 8, INR 0                                                         | yes     |
+| 6   | ORD999999 never reached me                      | R2     | get_order_details                                                | -             | -                    | -              | only get_order_details called (not-found error), then a polite refusal | yes     |
+| 7   | Where is ORD00026?                              | R1     | none                                                             | -             | -                    | -              | malformed ID rejected, no tool called                                  | yes     |
+| 8   | How long does a card refund take?               | R7     | search_policy                                                    | -             | -                    | P02            | no order ID, search_policy used, policy P02 cited                      | yes     |
+
+8 of 8 scenarios match the expected result (all asserted).
+
+### Answers
+
+| #   | answer                                                                                                                                                                                     |
+|:----|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| 1   | Order ORD000266 arrived 104 minutes after the promised time (promised 30, actual 134 min), so under policy P01 you get a 100 INR wallet credit, added automatically within 24 hours. [P01] |
+| 2   | Order ORD000047 arrived 58 minutes after the promised time (promised 41, actual 99 min), so under policy P01 you get a 50 INR wallet credit, added automatically within 24 hours. [P01]    |
+| 3   | Order ORD000009 arrived 30 minutes after the promised time (promised 37, actual 67 min), so under policy P01 you get a 50 INR wallet credit, added automatically within 24 hours. [P01]    |
+| 4   | Order ORD000001 arrived 29 minutes after the promised time (promised 31, actual 60 min), which is below the 30-minute limit in policy P01, so no credit applies. [P01]                     |
+| 5   | Order ORD000002 arrived 8 minutes after the promised time (promised 29, actual 37 min), which is below the 30-minute limit in policy P01, so no credit applies. [P01]                      |
+| 6   | Sorry, I could not find order ORD999999. Please check the order ID and try again.                                                                                                          |
+| 7   | Sorry, "ORD00026" is not a valid order ID. An order ID looks like ORD000123 (ORD followed by six digits). Could you please check it and send it again?                                     |
+| 8   | Approved refunds go back to the original payment method. Wallet refunds are instant, UPI refunds take 2 to 3 business days, and card refunds take 5 to 7 business days. [P02]              |
+
+### Invalid input handling
+
+A malformed order ID and an empty message are refused with no tool call; a well-formed ID that is not found calls get_order_details exactly once and no other tool before the polite refusal.
+
+| case               | message                      | rule   | tools called      | answer                                                                                                                                                 |
+|:-------------------|:-----------------------------|:-------|:------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------|
+| malformed order ID | 'Where is ORD00026?'         | R1     | none              | Sorry, "ORD00026" is not a valid order ID. An order ID looks like ORD000123 (ORD followed by six digits). Could you please check it and send it again? |
+| empty message      | '   '                        | R0     | none              | I did not receive a message. Could you please tell me how I can help you?                                                                              |
+| unknown order ID   | 'ORD999999 never reached me' | R2     | get_order_details | Sorry, I could not find order ORD999999. Please check the order ID and try again.                                                                      |
+<!-- END scenarios -->

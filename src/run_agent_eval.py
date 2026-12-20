@@ -6,7 +6,7 @@ import re
 
 import pandas as pd
 
-from src.agent import REPORT_PATH, run_agent
+from src.agent import REPORT_PATH, perceive, run_agent
 from src.memory import MAX_CONTEXT_TOKENS, Memory
 from src.report_utils import write_section
 
@@ -95,6 +95,81 @@ def session_section(mem, rows, score12):
     return md
 
 
+SCENARIOS = [
+    (1, "ORD000266 was delivered so late, what do I get?", "delay 104, INR 100, policy P01"),
+    (2, "Order ORD000047 arrived late", "delay 58, INR 50, policy P01"),
+    (3, "ORD000009 reached after a long wait", "delay 30, INR 50, policy P01"),
+    (4, "ORD000001 was a bit late", "delay 29, INR 0"),
+    (5, "ORD000002 was fine, just checking the status", "delay 8, INR 0"),
+    (6, "ORD999999 never reached me", "only get_order_details called (not-found error), then a polite refusal"),
+    (7, "Where is ORD00026?", "malformed ID rejected, no tool called"),
+    (8, "How long does a card refund take?", "no order ID, search_policy used, policy P02 cited"),
+]
+EXPECT_NUM = {1: (104, 100, "P01"), 2: (58, 50, "P01"), 3: (30, 50, "P01"), 4: (29, 0, None), 5: (8, 0, None)}
+
+
+def run_scenarios():
+    rows = []
+    for n, msg, expected in SCENARIOS:
+        r = run_agent(msg, Memory())
+        comp = next((t["observation"] for t in r["trace"] if t["action"] == "check_delay_compensation"), None)
+        delay = comp["delay_min"] if comp else None
+        inr = comp["compensation_inr"] if comp else None
+        pol = cited(r["answer"])
+        if n in EXPECT_NUM:
+            d, a, p = EXPECT_NUM[n]
+            ok = delay == d and inr == a and (p is None or pol == p)
+            if n in (1, 2, 3):
+                ok = ok and f"{a} INR" in r["answer"]
+            if n in (4, 5):
+                ok = ok and "no credit applies" in r["answer"]
+        elif n == 6:
+            ok = r["tools_called"] == ["get_order_details"] and r["answer"].startswith("Sorry") \
+                and "could not find" in r["answer"]
+        elif n == 7:
+            ok = r["tools_called"] == [] and "not a valid order ID" in r["answer"]
+        else:
+            ok = (perceive(msg)["order_id"] is None and r["tools_called"] == ["search_policy"] and pol == "P02")
+        assert ok, (n, msg, r)
+        rows.append({"#": n, "message": msg, "rule": r["rule"], "tools called": ", ".join(r["tools_called"]) or "none",
+                     "delay (min)": "-" if delay is None else delay,
+                     "compensation (INR)": "-" if inr is None else inr, "cited policy": pol or "-",
+                     "expected": expected, "match": "yes" if ok else "no", "answer": r["answer"]})
+    return rows
+
+
+def invalid_cases():
+    cases = [("malformed order ID", "Where is ORD00026?"), ("empty message", "   "),
+             ("unknown order ID", "ORD999999 never reached me")]
+    rows = []
+    for label, msg in cases:
+        r = run_agent(msg, Memory())
+        rows.append({"case": label, "message": repr(msg), "rule": r["rule"],
+                     "tools called": ", ".join(r["tools_called"]) or "none", "answer": r["answer"]})
+    assert rows[0]["tools called"] == "none" and rows[1]["tools called"] == "none"
+    assert rows[2]["tools called"] == "get_order_details"
+    return rows
+
+
+def scenarios_section(rows, invalid):
+    shown = pd.DataFrame(rows).drop(columns=["answer"])
+    n_ok = sum(r["match"] == "yes" for r in rows)
+    md = "\n".join([
+        "## Scenario evaluation\n",
+        "Eight single-message scenarios, each with a fresh Memory session.\n",
+        shown.to_markdown(index=False, disable_numparse=True) + "\n",
+        f"{n_ok} of {len(rows)} scenarios match the expected result (all asserted).\n",
+        "### Answers\n",
+        pd.DataFrame([{"#": r["#"], "answer": r["answer"]} for r in rows]).to_markdown(index=False,
+                                                                                      disable_numparse=True) + "\n",
+        "### Invalid input handling\n",
+        "A malformed order ID and an empty message are refused with no tool call; a well-formed ID that is not "
+        "found calls get_order_details exactly once and no other tool before the polite refusal.\n",
+        pd.DataFrame(invalid).to_markdown(index=False, disable_numparse=True) + "\n",
+    ])
+    return md
+
+
 def main():
     mem, rows = run_session()
     score12 = check_session(mem, rows)
@@ -103,6 +178,12 @@ def main():
         print(r["turn"], r["rule"], r["tools"], r["buffer_tokens"], r["dropped"], "|", r["answer"][:110])
     print("turn 12 recalled:", rows[11]["recalled"][0]["turn"], round(score12, 4))
     print("session asserts passed")
+    sc, inv = run_scenarios(), invalid_cases()
+    write_section(REPORT_PATH, "scenarios", scenarios_section(sc, inv))
+    for r in sc:
+        print(r["#"], r["rule"], r["tools called"], r["delay (min)"], r["compensation (INR)"], r["cited policy"],
+              r["match"])
+    print("scenario asserts passed")
 
 
 if __name__ == "__main__":
