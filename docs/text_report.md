@@ -92,3 +92,35 @@ scikit-learn's TfidfVectorizer uses a smoothed idf, ln((1 + N) / (1 + df)) + 1, 
 
 Total tickets: 900; the classes are perfectly balanced (150 to 150 per category).
 <!-- END class_balance -->
+
+<!-- BEGIN classifier1 -->
+## Classifier 1: TF-IDF + logistic regression
+
+80/20 split, random_state=42, stratified on category: 720 train and 180 test tickets (30 per category in the test part). The split is saved in data/processed/ticket_split.csv so Classifier 2 uses the same split. Pipeline: TfidfVectorizer(analyzer=preprocess) + LogisticRegression(max_iter=2000, random_state=42); the vectoriser is fitted on the training tickets only.
+
+### Per-class metrics on the test set
+
+| category              |   precision |   recall |     f1 |   support |
+|:----------------------|------------:|---------:|-------:|----------:|
+| app_or_account        |      0.9032 |   0.9333 | 0.918  |        30 |
+| food_quality          |      1      |   0.9333 | 0.9655 |        30 |
+| late_delivery         |      0.9355 |   0.9667 | 0.9508 |        30 |
+| payment_failure       |      0.9375 |   1      | 0.9677 |        30 |
+| refund_status         |      1      |   0.9    | 0.9474 |        30 |
+| wrong_or_missing_item |      0.9355 |   0.9667 | 0.9508 |        30 |
+
+Macro-F1: 0.9500.
+
+### Confusion matrix (rows actual, columns predicted)
+
+|                              |   pred app_or_account |   pred food_quality |   pred late_delivery |   pred payment_failure |   pred refund_status |   pred wrong_or_missing_item |
+|:-----------------------------|----------------------:|--------------------:|---------------------:|-----------------------:|---------------------:|-----------------------------:|
+| actual app_or_account        |                    28 |                   0 |                    1 |                      1 |                    0 |                            0 |
+| actual food_quality          |                     1 |                  28 |                    0 |                      0 |                    0 |                            1 |
+| actual late_delivery         |                     1 |                   0 |                   29 |                      0 |                    0 |                            0 |
+| actual payment_failure       |                     0 |                   0 |                    0 |                     30 |                    0 |                            0 |
+| actual refund_status         |                     1 |                   0 |                    0 |                      1 |                   27 |                            1 |
+| actual wrong_or_missing_item |                     0 |                   0 |                    1 |                      0 |                    0 |                           29 |
+
+Each row sums to 30 and macro-F1 is at least 0.85 (both asserted). The fitted pipeline is saved as models/ticket_tfidf_v1.pkl; it reloads in a fresh Python process and predicts the same labels as the in-memory pipeline for the first 5 tickets.
+<!-- END classifier1 -->

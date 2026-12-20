@@ -200,12 +200,78 @@ def class_balance_section(tickets):
     return md
 
 
+SPLIT_PATH = os.path.join("data", "processed", "ticket_split.csv")
+TFIDF_MODEL_PATH = os.path.join("models", "ticket_tfidf_v1.pkl")
+
+
+def classifier1_section(tickets):
+    import subprocess
+    import sys
+
+    import joblib
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import confusion_matrix, f1_score, precision_recall_fscore_support
+    from sklearn.model_selection import train_test_split
+    from sklearn.pipeline import Pipeline
+
+    import src.text as T  # so the pickled analyzer is src.text.preprocess, not __main__.preprocess
+
+    X, y = tickets["ticket_text"], tickets["category"]
+    tr_idx, te_idx = train_test_split(tickets.index, test_size=0.2, random_state=42, stratify=y)
+    split = pd.DataFrame({"ticket_id": tickets["ticket_id"],
+                          "split": ["test" if i in set(te_idx) else "train" for i in tickets.index]})
+    os.makedirs(os.path.dirname(SPLIT_PATH), exist_ok=True)
+    split.to_csv(SPLIT_PATH, index=False)
+    pipe = Pipeline([("tfidf", TfidfVectorizer(analyzer=T.preprocess)),
+                     ("clf", LogisticRegression(max_iter=2000, random_state=42))])
+    pipe.fit(X[tr_idx], y[tr_idx])  # vectoriser fitted on the training tickets only
+    pred = pipe.predict(X[te_idx])
+    labels = sorted(y.unique())
+    p, r, f, sup = precision_recall_fscore_support(y[te_idx], pred, labels=labels, zero_division=0)
+    per = pd.DataFrame({"category": labels, "precision": p.round(4), "recall": r.round(4),
+                        "f1": f.round(4), "support": sup})
+    macro = f1_score(y[te_idx], pred, average="macro")
+    cm = confusion_matrix(y[te_idx], pred, labels=labels)
+    assert (cm.sum(axis=1) == 30).all(), cm.sum(axis=1)
+    assert macro >= 0.85, macro
+    cm_t = pd.DataFrame(cm, index=[f"actual {l}" for l in labels], columns=[f"pred {l}" for l in labels])
+    joblib.dump(pipe, TFIDF_MODEL_PATH)
+    # reload in a fresh interpreter to prove the saved pipeline is self-contained
+    code = ("import joblib,pandas as pd;m=joblib.load(r'%s');t=pd.read_csv(r'%s');"
+            "print(','.join(m.predict(t['ticket_text'].iloc[:5])))" % (TFIDF_MODEL_PATH, TICKETS_PATH))
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=os.getcwd(),
+                         env={**os.environ, "PYTHONPATH": os.getcwd()})
+    assert out.returncode == 0, out.stderr
+    fresh = out.stdout.strip().split(",")
+    assert fresh == list(joblib.load(TFIDF_MODEL_PATH).predict(X.iloc[:5])), fresh
+    md = "\n".join([
+        "## Classifier 1: TF-IDF + logistic regression\n",
+        f"80/20 split, random_state=42, stratified on category: {len(tr_idx)} train and {len(te_idx)} test "
+        f"tickets ({len(te_idx) // len(labels)} per category in the test part). The split is saved in "
+        "data/processed/ticket_split.csv so Classifier 2 uses the same split. "
+        "Pipeline: TfidfVectorizer(analyzer=preprocess) + LogisticRegression(max_iter=2000, random_state=42); the "
+        "vectoriser is fitted on the training tickets only.\n",
+        "### Per-class metrics on the test set\n",
+        per.to_markdown(index=False) + "\n",
+        f"Macro-F1: {macro:.4f}.\n",
+        "### Confusion matrix (rows actual, columns predicted)\n",
+        cm_t.rename_axis("").reset_index().to_markdown(index=False) + "\n",
+        "Each row sums to 30 and macro-F1 is at least 0.85 (both asserted). The fitted pipeline is saved as "
+        "models/ticket_tfidf_v1.pkl; it reloads in a fresh Python process and predicts the same labels as the "
+        "in-memory pipeline for the first 5 tickets.\n",
+    ])
+    return md, macro
+
+
 def main():
     tickets = read_tickets(TICKETS_PATH)
     write_section(REPORT_PATH, "cleaning", cleaning_section(tickets))
     write_section(REPORT_PATH, "bow_tfidf", bow_tfidf_section(tickets))
     write_section(REPORT_PATH, "class_balance", class_balance_section(tickets))
-    print(open(REPORT_PATH, encoding="utf-8").read())
+    md, macro = classifier1_section(tickets)
+    write_section(REPORT_PATH, "classifier1", md)
+    print("classifier 1 macro-F1:", round(macro, 4))
 
 
 if __name__ == "__main__":
