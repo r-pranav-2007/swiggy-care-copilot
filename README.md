@@ -25,6 +25,7 @@ Ordered commands (later Parts are added as they are built):
     .venv\Scripts\python.exe -m src.train
     .venv\Scripts\python.exe -m src.predict
     .venv\Scripts\python.exe -m src.text
+    .venv\Scripts\python.exe -m src.rag
 
 generate_data writes data/raw/. src.data writes the raw audit (docs/data_audit.md). src.eda writes
 docs/eda_findings.md. src.features writes the cleaned and feature tables in data/processed/,
