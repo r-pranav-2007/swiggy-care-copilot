@@ -63,3 +63,27 @@ Test-set confusion matrix at threshold 0.5:
 |------------:|---------:|-------:|----------:|
 |         0.9 |   0.2118 | 0.3429 |    0.7934 |
 <!-- END baselines -->
+
+<!-- BEGIN ensembles_cv -->
+## Ensembles and cross-validation
+
+Test metrics at threshold 0.5; train AUC is on the training part; CV is 5-fold StratifiedKFold(shuffle=True, random_state=42) ROC AUC on the training part only; gap = train AUC - CV mean AUC.
+
+| model               | precision   | recall   | f1     | roc_auc   | train_auc   | cv_auc_mean   | cv_auc_std   | gap    |
+|:--------------------|:------------|:---------|:-------|:----------|:------------|:--------------|:-------------|:-------|
+| Logistic regression | 0.9000      | 0.2118   | 0.3429 | 0.7934    | 0.7931      | 0.7675        | 0.0291       | 0.0257 |
+| Random forest       | 0.9412      | 0.1882   | 0.3137 | 0.7359    | 1.0000      | 0.7375        | 0.0170       | 0.2625 |
+| XGBoost             | 0.8000      | 0.2353   | 0.3636 | 0.7334    | 0.9785      | 0.7378        | 0.0194       | 0.2408 |
+
+### Overfitting check
+
+- Logistic regression: train AUC 0.7931 vs cross-validated AUC 0.7675 (gap 0.0257), which does not suggest overfitting (rule: gap > 0.05).
+- Random forest: train AUC 1.0000 vs cross-validated AUC 0.7375 (gap 0.2625), which suggests overfitting (rule: gap > 0.05).
+- XGBoost: train AUC 0.9785 vs cross-validated AUC 0.7378 (gap 0.2408), which suggests overfitting (rule: gap > 0.05).
+
+### Untuned baseline kept as model_v1
+
+Logistic regression has the highest cross-validated mean ROC AUC (0.7675) among the three untuned models, so it is saved as models/model_v1.pkl. The choice uses cross-validation on the training part, not the test set.
+
+Random forest out-of-bag score (accuracy): 0.9053.
+<!-- END ensembles_cv -->

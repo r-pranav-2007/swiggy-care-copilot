@@ -2,14 +2,18 @@
 import json
 import os
 
+import joblib
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (accuracy_score, confusion_matrix, f1_score, precision_score,
                              recall_score, roc_auc_score)
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+
+from xgboost import XGBClassifier
 
 from src.features import DISTANCE_LABELS
 from src.report_utils import write_section
@@ -20,6 +24,7 @@ REPORT_PATH = os.path.join("docs", "modelling_report.md")
 SEGMENT_IDS = [0, 1, 2]
 TARGET = "refund_requested"
 DROP_COLS = ["order_id", "customer_id", TARGET]
+MODEL_V1_PATH = os.path.join("models", "model_v1.pkl")
 RANDOM_STATE = 42
 
 
@@ -94,6 +99,54 @@ def baselines_section(X_tr, X_te, y_tr, y_te):
     return md, m, acc
 
 
+def make_rf():
+    return RandomForestClassifier(n_estimators=300, oob_score=True, random_state=RANDOM_STATE, n_jobs=-1)
+
+
+def make_xgb():
+    return XGBClassifier(n_estimators=300, learning_rate=0.05, max_depth=4, eval_metric="logloss",
+                         random_state=RANDOM_STATE, n_jobs=-1)
+
+
+def ensembles_section(X_tr, X_te, y_tr, y_te):
+    models = {"Logistic regression": make_logreg(), "Random forest": make_rf(), "XGBoost": make_xgb()}
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
+    rows, sentences = [], []
+    for name, mdl in models.items():
+        cv_scores = cross_val_score(mdl, X_tr, y_tr, cv=cv, scoring="roc_auc")
+        mdl.fit(X_tr, y_tr)
+        m = test_metrics(mdl, X_te, y_te)
+        train_auc = roc_auc_score(y_tr, mdl.predict_proba(X_tr)[:, 1])
+        gap = train_auc - cv_scores.mean()
+        rows.append({"model": name, **m, "train_auc": train_auc, "cv_auc_mean": cv_scores.mean(),
+                     "cv_auc_std": cv_scores.std(), "gap": gap})
+        verdict = "suggests overfitting" if gap > 0.05 else "does not suggest overfitting"
+        sentences.append(f"- {name}: train AUC {train_auc:.4f} vs cross-validated AUC {cv_scores.mean():.4f} "
+                         f"(gap {gap:.4f}), which {verdict} (rule: gap > 0.05).")
+    res = pd.DataFrame(rows)
+    best = res.loc[res["cv_auc_mean"].idxmax(), "model"]
+    joblib.dump(models[best], MODEL_V1_PATH)
+    shown = res.copy()
+    for c in shown.columns[1:]:
+        shown[c] = shown[c].map(lambda v: f"{v:.4f}")
+    oob = models["Random forest"].oob_score_
+    md = "\n".join([
+        "## Ensembles and cross-validation\n",
+        "Test metrics at threshold 0.5; train AUC is on the training part; CV is 5-fold "
+        "StratifiedKFold(shuffle=True, random_state=42) ROC AUC on the training part only; "
+        "gap = train AUC - CV mean AUC.\n",
+        shown.to_markdown(index=False, disable_numparse=True) + "\n",
+        "### Overfitting check\n",
+        "\n".join(sentences) + "\n",
+        "### Untuned baseline kept as model_v1\n",
+        f"{best} has the highest cross-validated mean ROC AUC ({res['cv_auc_mean'].max():.4f}) among the "
+        "three untuned models, so it is saved as models/model_v1.pkl. The choice uses cross-validation on "
+        "the training part, not the test set.\n",
+        f"Random forest out-of-bag score (accuracy): {oob:.4f}.\n",
+    ])
+    return md, res, best
+
+
 def main():
     X_tr, X_te, y_tr, y_te = load_split()
     os.makedirs("models", exist_ok=True)
@@ -107,6 +160,10 @@ def main():
     write_section(REPORT_PATH, "baselines", md)
     print("always-no-refund accuracy:", round(acc, 4))
     print({k: round(v, 4) for k, v in m.items()})
+    md, res, best = ensembles_section(X_tr, X_te, y_tr, y_te)
+    write_section(REPORT_PATH, "ensembles_cv", md)
+    print(res.round(4).to_string(index=False))
+    print("model_v1:", best)
 
 
 if __name__ == "__main__":
