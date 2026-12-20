@@ -29,3 +29,14 @@ Means are per customer; refund rate is order-level (refund_requested = 1 as a pe
 | 1         | Loyal frequent     | 412         | 14.00             | 278.58                | 704.57                 | 2605     | 9.90              |
 | 2         | Premium occasional | 270         | 5.12              | 740.00                | 510.99                 | 720      | 12.78             |
 <!-- END segments -->
+
+<!-- BEGIN split -->
+## Train/test split
+
+80/20 split with random_state=42, stratified on refund_requested.
+
+| part   | rows   | no_refund (0)   | refund (1)   | refund_rate_pct   |
+|:-------|:-------|:----------------|:-------------|:------------------|
+| train  | 3200   | 2858            | 342          | 10.688            |
+| test   | 800    | 715             | 85           | 10.625            |
+<!-- END split -->
