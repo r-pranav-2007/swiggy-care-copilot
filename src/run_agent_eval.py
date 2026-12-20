@@ -6,7 +6,7 @@ import re
 
 import pandas as pd
 
-from src.agent import REPORT_PATH, perceive, run_agent
+from src.agent import REPORT_PATH, RULES, TOOL_FUNCS, perceive, run_agent
 from src.memory import MAX_CONTEXT_TOKENS, Memory
 from src.report_utils import write_section
 
@@ -170,6 +170,31 @@ def scenarios_section(rows, invalid):
     return md
 
 
+def single_vs_multi_section(n_session, n_scen):
+    lines = [
+        f"1. One agent is enough here: the tool set is small and fixed ({len(TOOL_FUNCS)} tools) and an explicit "
+        f"{len(RULES)}-rule table chooses between them deterministically, so there is no open-ended planning "
+        "that would need a second agent.",
+        f"2. All stages share one Memory session (key facts, buffer view, vector recall); a single loop reads "
+        f"it in every one of the {n_session} scripted turns, while several agents would have to pass that state "
+        "between them.",
+        f"3. A single loop is easy to trace and test: every trace entry carries thought, action, action_input and "
+        f"observation, and the {n_session}-turn session and {n_scen} scenarios are checked with asserts.",
+        "4. One agent also avoids hand-off errors, such as an order ID or a remembered fact getting lost between agents.",
+        "5. I would split it when the system grows to many more tools or domains (billing, restaurant partners, "
+        "riders), so that one rule table or prompt becomes too long to test as a whole.",
+        "6. I would also split for long-running or parallel work (for example scoring risk while retrieving policy), "
+        "or when tools need separate permissions, such as a human-review workflow for high-risk orders (policy P12).",
+        "7. If split, the agents would be: a Triage agent (classifies the ticket and validates the order ID; hands "
+        "over the category and the order ID), an Order/Compensation agent (get_order_details, "
+        "check_delay_compensation, predict_refund_risk; hands over the tool results), a Policy agent "
+        "(search_policy; hands over the retrieved chunks with scores) and a Responder (build_prompt and mock_llm).",
+        "8. The Responder receives the final context only: the most relevant chunk first, then the key facts, the "
+        "buffer view and the recalled turns, and it alone writes the customer-facing answer.",
+    ]
+    return "## Single agent or several\n\n" + "\n".join(lines) + "\n"
+
+
 def main():
     mem, rows = run_session()
     score12 = check_session(mem, rows)
@@ -184,6 +209,7 @@ def main():
         print(r["#"], r["rule"], r["tools called"], r["delay (min)"], r["compensation (INR)"], r["cited policy"],
               r["match"])
     print("scenario asserts passed")
+    write_section(REPORT_PATH, "single_vs_multi", single_vs_multi_section(len(SESSION), len(SCENARIOS)))
 
 
 if __name__ == "__main__":

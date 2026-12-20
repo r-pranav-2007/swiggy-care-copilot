@@ -91,3 +91,16 @@ A malformed order ID and an empty message are refused with no tool call; a well-
 | empty message      | '   '                        | R0     | none              | I did not receive a message. Could you please tell me how I can help you?                                                                              |
 | unknown order ID   | 'ORD999999 never reached me' | R2     | get_order_details | Sorry, I could not find order ORD999999. Please check the order ID and try again.                                                                      |
 <!-- END scenarios -->
+
+<!-- BEGIN single_vs_multi -->
+## Single agent or several
+
+1. One agent is enough here: the tool set is small and fixed (4 tools) and an explicit 8-rule table chooses between them deterministically, so there is no open-ended planning that would need a second agent.
+2. All stages share one Memory session (key facts, buffer view, vector recall); a single loop reads it in every one of the 12 scripted turns, while several agents would have to pass that state between them.
+3. A single loop is easy to trace and test: every trace entry carries thought, action, action_input and observation, and the 12-turn session and 8 scenarios are checked with asserts.
+4. One agent also avoids hand-off errors, such as an order ID or a remembered fact getting lost between agents.
+5. I would split it when the system grows to many more tools or domains (billing, restaurant partners, riders), so that one rule table or prompt becomes too long to test as a whole.
+6. I would also split for long-running or parallel work (for example scoring risk while retrieving policy), or when tools need separate permissions, such as a human-review workflow for high-risk orders (policy P12).
+7. If split, the agents would be: a Triage agent (classifies the ticket and validates the order ID; hands over the category and the order ID), an Order/Compensation agent (get_order_details, check_delay_compensation, predict_refund_risk; hands over the tool results), a Policy agent (search_policy; hands over the retrieved chunks with scores) and a Responder (build_prompt and mock_llm).
+8. The Responder receives the final context only: the most relevant chunk first, then the key facts, the buffer view and the recalled turns, and it alone writes the customer-facing answer.
+<!-- END single_vs_multi -->
