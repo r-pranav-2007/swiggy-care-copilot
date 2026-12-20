@@ -1,0 +1,43 @@
+# Swiggy Care Copilot
+
+## Overview
+A single Python repository that predicts refund risk for food orders, triages care tickets,
+answers policy questions from a policy handbook with a deterministic mock LLM, and serves the
+system through a localhost API. All data is synthetic and produced by src/generate_data.py.
+
+## Setup
+Python 3.11 on Windows. Run every command from the repository root.
+
+    py -3.11 -m venv .venv
+    .venv\Scripts\python.exe -m pip install pandas numpy scikit-learn xgboost joblib nltk fastapi uvicorn pydantic sentence-transformers
+    .venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+The pinned versions used are in requirements.txt. The torch pin is the CPU build.
+
+## How to reproduce
+Ordered commands (later Parts are added as they are built):
+
+    .venv\Scripts\python.exe src/generate_data.py
+
+This writes data/raw/orders.csv, data/raw/tickets.csv and data/raw/policies.md.
+
+## Repository layout
+    README.md, requirements.txt, app.py
+    data/raw/         generator output, never edited
+    data/processed/   derived files
+    notebooks/        optional exploration
+    src/              generate_data, data, features, segments, train, predict, text, rag, llm, tools, memory, agent
+    models/           serialized models and model_registry.md
+    prompts/          system_prompt.md
+    docs/             data_audit, eda_findings, modelling_report, text_report, rag_report, agent_report, api_log
+
+## Versions used
+- OS: Windows
+- Python 3.11.0
+- numpy 2.4.6
+- pandas 3.1.2
+- scikit-learn 1.9.1
+- xgboost 3.2.0
+- torch 2.16.0 (CPU build)
+- sentence-transformers 6.3.0
+- fastapi 0.168.3, uvicorn 0.58.0, pydantic 2.14.4, joblib 1.6.0, nltk 3.10.4
