@@ -9,7 +9,8 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (accuracy_score, confusion_matrix, f1_score, precision_score,
                              recall_score, roc_auc_score)
-from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test_split
+from sklearn.model_selection import (GridSearchCV, RandomizedSearchCV, StratifiedKFold,
+                                     cross_val_score, train_test_split)
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -25,6 +26,7 @@ SEGMENT_IDS = [0, 1, 2]
 TARGET = "refund_requested"
 DROP_COLS = ["order_id", "customer_id", TARGET]
 MODEL_V1_PATH = os.path.join("models", "model_v1.pkl")
+MODEL_V2_PATH = os.path.join("models", "model_v2.pkl")
 RANDOM_STATE = 42
 
 
@@ -147,6 +149,66 @@ def ensembles_section(X_tr, X_te, y_tr, y_te):
     return md, res, best
 
 
+RF_GRID = {"max_depth": [4, 6, 8, None], "min_samples_leaf": [5, 10, 20], "max_features": ["sqrt", 0.5]}
+XGB_SPACE = {"max_depth": [2, 3, 4, 5], "learning_rate": [0.01, 0.03, 0.05, 0.1],
+             "n_estimators": [100, 200, 300, 500], "subsample": [0.7, 0.85, 1.0],
+             "colsample_bytree": [0.7, 0.85, 1.0], "min_child_weight": [1, 5, 10], "reg_lambda": [1, 5, 10]}
+XGB_N_ITER = 30
+
+
+def run_tuning(X_tr, y_tr):
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
+    rf = GridSearchCV(RandomForestClassifier(n_estimators=300, oob_score=True, random_state=RANDOM_STATE,
+                                             n_jobs=-1), RF_GRID, scoring="roc_auc", cv=cv).fit(X_tr, y_tr)
+    xgb = RandomizedSearchCV(XGBClassifier(eval_metric="logloss", random_state=RANDOM_STATE, n_jobs=-1),
+                             XGB_SPACE, n_iter=XGB_N_ITER, scoring="roc_auc", cv=cv,
+                             random_state=RANDOM_STATE).fit(X_tr, y_tr)
+    return rf, xgb
+
+
+def tuning_section(rf, xgb, X_te, y_te, lr_cv_auc):
+    n_grid = len(rf.cv_results_["params"])
+    n_rand = len(xgb.cv_results_["params"])
+    space = int(np.prod([len(v) for v in XGB_SPACE.values()]))
+    rows = []
+    for name, srch in [("Random forest (GridSearchCV)", rf), ("XGBoost (RandomizedSearchCV)", xgb)]:
+        m = test_metrics(srch.best_estimator_, X_te, y_te)
+        rows.append({"model": name, "best_cv_roc_auc": srch.best_score_, **m})
+    res = pd.DataFrame(rows)
+    shown = res.copy()
+    for c in shown.columns[1:]:
+        shown[c] = shown[c].map(lambda v: f"{v:.4f}")
+    champ_search, champ_name = (rf, "Random forest") if rf.best_score_ >= xgb.best_score_ else (xgb, "XGBoost")
+    other = xgb.best_score_ if champ_name == "Random forest" else rf.best_score_
+    diff = champ_search.best_score_ - lr_cv_auc
+    comp = ("above" if diff > 0 else "not above")
+    md = "\n".join([
+        "## Hyperparameter tuning\n",
+        "Both searches use the training part only, 5-fold StratifiedKFold(shuffle=True, random_state=42), "
+        "scoring=\"roc_auc\".\n",
+        "Why ROC AUC: it measures ranking quality independent of any threshold, and unlike accuracy it is not "
+        "inflated by the majority class (about 89% of orders are not refunds). The operating threshold is "
+        "chosen separately in the threshold step by cost.\n",
+        "### Search size\n",
+        f"- Random forest grid: {n_grid} combinations x 5 folds = {n_grid * 5} fits (plus one refit).",
+        f"- XGBoost randomized search: {n_rand} sampled combinations (n_iter={XGB_N_ITER}) out of {space} "
+        f"possible, x 5 folds = {n_rand * 5} fits (plus one refit).\n",
+        "### Best parameters\n",
+        f"- Random forest: `{rf.best_params_}`",
+        f"- XGBoost: `{xgb.best_params_}`\n",
+        "### Cross-validated score and test metrics of best_estimator_ (threshold 0.5)\n",
+        shown.to_markdown(index=False, disable_numparse=True) + "\n",
+        "### Champion\n",
+        f"The champion is the {champ_name} (cross-validated ROC AUC {champ_search.best_score_:.4f} vs "
+        f"{other:.4f} for the other), chosen by cross-validated score and not by test score; it is saved "
+        "as models/model_v2.pkl.\n",
+        f"For comparison, the untuned logistic regression had a cross-validated ROC AUC of {lr_cv_auc:.4f}, so the "
+        f"tuned champion is {abs(diff):.4f} {comp} it in cross-validation"
+        + (", i.e. tuning did not beat the simple baseline.\n" if diff <= 0 else ".\n"),
+    ])
+    return md, champ_search.best_estimator_, champ_name
+
+
 def main():
     X_tr, X_te, y_tr, y_te = load_split()
     os.makedirs("models", exist_ok=True)
@@ -164,6 +226,12 @@ def main():
     write_section(REPORT_PATH, "ensembles_cv", md)
     print(res.round(4).to_string(index=False))
     print("model_v1:", best)
+    lr_cv = float(res.loc[res["model"] == "Logistic regression", "cv_auc_mean"].iloc[0])
+    rf, xgb = run_tuning(X_tr, y_tr)
+    md, champ, champ_name = tuning_section(rf, xgb, X_te, y_te, lr_cv)
+    write_section(REPORT_PATH, "tuning", md)
+    joblib.dump(champ, MODEL_V2_PATH)
+    print(md)
 
 
 if __name__ == "__main__":

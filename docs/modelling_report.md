@@ -87,3 +87,34 @@ Logistic regression has the highest cross-validated mean ROC AUC (0.7675) among 
 
 Random forest out-of-bag score (accuracy): 0.9053.
 <!-- END ensembles_cv -->
+
+<!-- BEGIN tuning -->
+## Hyperparameter tuning
+
+Both searches use the training part only, 5-fold StratifiedKFold(shuffle=True, random_state=42), scoring="roc_auc".
+
+Why ROC AUC: it measures ranking quality independent of any threshold, and unlike accuracy it is not inflated by the majority class (about 89% of orders are not refunds). The operating threshold is chosen separately in the threshold step by cost.
+
+### Search size
+
+- Random forest grid: 24 combinations x 5 folds = 120 fits (plus one refit).
+- XGBoost randomized search: 30 sampled combinations (n_iter=30) out of 5184 possible, x 5 folds = 150 fits (plus one refit).
+
+### Best parameters
+
+- Random forest: `{'max_depth': 4, 'max_features': 0.5, 'min_samples_leaf': 10}`
+- XGBoost: `{'subsample': 0.7, 'reg_lambda': 5, 'n_estimators': 100, 'min_child_weight': 1, 'max_depth': 3, 'learning_rate': 0.05, 'colsample_bytree': 0.7}`
+
+### Cross-validated score and test metrics of best_estimator_ (threshold 0.5)
+
+| model                        | best_cv_roc_auc   | precision   | recall   | f1     | roc_auc   |
+|:-----------------------------|:------------------|:------------|:---------|:-------|:----------|
+| Random forest (GridSearchCV) | 0.7690            | 1.0000      | 0.1765   | 0.3000 | 0.7893    |
+| XGBoost (RandomizedSearchCV) | 0.7725            | 0.9474      | 0.2118   | 0.3462 | 0.7862    |
+
+### Champion
+
+The champion is the XGBoost (cross-validated ROC AUC 0.7725 vs 0.7690 for the other), chosen by cross-validated score and not by test score; it is saved as models/model_v2.pkl.
+
+For comparison, the untuned logistic regression had a cross-validated ROC AUC of 0.7675, so the tuned champion is 0.0050 above it in cross-validation.
+<!-- END tuning -->
