@@ -27,6 +27,7 @@ Ordered commands (later Parts are added as they are built):
     .venv\Scripts\python.exe -m src.text
     .venv\Scripts\python.exe -m src.llm
     .venv\Scripts\python.exe -m src.rag
+    .venv\Scripts\python.exe -m src.agent
 
 generate_data writes data/raw/. src.data writes the raw audit (docs/data_audit.md). src.eda writes
 docs/eda_findings.md. src.features writes the cleaned and feature tables in data/processed/,
@@ -41,6 +42,7 @@ src.predict prints the predict_one vs predict_batch consistency checks.
 src.text writes docs/text_report.md (Part C: cleaning, BoW and TF-IDF, class balance, both classifiers, comparison and error analysis),
 models/ticket_tfidf_v1.pkl, ticket_mlp_v1.pt, ticket_labels.json, ticket_classifier_choice.json and data/processed/ticket_split.csv, ticket_embeddings.npy.
 src.llm writes prompts/system_prompt.md and runs the mock LLM self-tests; src.rag writes docs/rag_report.md and the policy stores in data/processed/.
+src.agent writes the rule table to docs/agent_report.md and runs the agent self-test (tools in src/tools.py, memory in src/memory.py).
 Run src.data before src.features, because src.data rewrites the audit file first.
 
 ## Repository layout
