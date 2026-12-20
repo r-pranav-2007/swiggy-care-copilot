@@ -118,3 +118,20 @@ The champion is the XGBoost (cross-validated ROC AUC 0.7725 vs 0.7690 for the ot
 
 For comparison, the untuned logistic regression had a cross-validated ROC AUC of 0.7675, so the tuned champion is 0.0050 above it in cross-validation.
 <!-- END tuning -->
+
+<!-- BEGIN threshold -->
+## Decision threshold with cost
+
+Champion (XGBoost) probabilities on the 800 test orders. Cost model: each false positive costs INR 15 (a proactive check on an order that would not have been refunded) and each false negative costs INR 120 (a refund that was not prevented); cost = FP x 15 + FN x 120.
+
+| threshold   | TN   | FP   | FN   | TP   | precision   | recall   | f1     | cost_inr   |
+|:------------|:-----|:-----|:-----|:-----|:------------|:---------|:-------|:-----------|
+| 0.2         | 643  | 72   | 47   | 38   | 0.3455      | 0.4471   | 0.3897 | 6720       |
+| 0.3         | 692  | 23   | 55   | 30   | 0.5660      | 0.3529   | 0.4348 | 6945       |
+| 0.4         | 706  | 9    | 63   | 22   | 0.7097      | 0.2588   | 0.3793 | 7695       |
+| 0.5         | 714  | 1    | 67   | 18   | 0.9474      | 0.2118   | 0.3462 | 8055       |
+
+The cheapest threshold is 0.2 (total cost INR 6720), recorded as RISK_THRESHOLD in src/predict.py.
+
+Limitation: this threshold was chosen on the test set, which is a known limitation; a separate validation split would be better.
+<!-- END threshold -->

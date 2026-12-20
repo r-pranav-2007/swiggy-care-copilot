@@ -1,6 +1,7 @@
 """Model training for refund risk (Part B tasks 2-4). Run: python -m src.train"""
 import json
 import os
+import re
 
 import joblib
 import numpy as np
@@ -26,6 +27,9 @@ SEGMENT_IDS = [0, 1, 2]
 TARGET = "refund_requested"
 DROP_COLS = ["order_id", "customer_id", TARGET]
 MODEL_V1_PATH = os.path.join("models", "model_v1.pkl")
+PREDICT_PATH = os.path.join("src", "predict.py")
+FP_COST_INR, FN_COST_INR = 15, 120
+THRESHOLDS = [0.2, 0.3, 0.4, 0.5]
 MODEL_V2_PATH = os.path.join("models", "model_v2.pkl")
 RANDOM_STATE = 42
 
@@ -209,6 +213,45 @@ def tuning_section(rf, xgb, X_te, y_te, lr_cv_auc):
     return md, champ_search.best_estimator_, champ_name
 
 
+def threshold_section(champ, champ_name, X_te, y_te):
+    proba = champ.predict_proba(X_te)[:, 1]
+    rows = []
+    for t in THRESHOLDS:
+        pred = (proba >= t).astype(int)
+        tn, fp, fn, tp = confusion_matrix(y_te, pred, labels=[0, 1]).ravel()
+        rows.append({"threshold": t, "TN": tn, "FP": fp, "FN": fn, "TP": tp,
+                     "precision": precision_score(y_te, pred, zero_division=0),
+                     "recall": recall_score(y_te, pred), "f1": f1_score(y_te, pred),
+                     "cost_inr": int(fp) * FP_COST_INR + int(fn) * FN_COST_INR})
+    res = pd.DataFrame(rows)
+    best = float(res.loc[res["cost_inr"].idxmin(), "threshold"])
+    shown = res.copy()
+    for c in ["precision", "recall", "f1"]:
+        shown[c] = shown[c].map(lambda v: f"{v:.4f}")
+    md = "\n".join([
+        "## Decision threshold with cost\n",
+        f"Champion ({champ_name}) probabilities on the {len(y_te)} test orders. Cost model: each false positive "
+        f"costs INR {FP_COST_INR} (a proactive check on an order that would not have been refunded) and each false "
+        f"negative costs INR {FN_COST_INR} (a refund that was not prevented); cost = FP x {FP_COST_INR} + "
+        f"FN x {FN_COST_INR}.\n",
+        shown.to_markdown(index=False, disable_numparse=True) + "\n",
+        f"The cheapest threshold is {best} (total cost INR {int(res['cost_inr'].min())}), recorded as "
+        "RISK_THRESHOLD in src/predict.py.\n",
+        "Limitation: this threshold was chosen on the test set, which is a known limitation; a separate "
+        "validation split would be better.\n",
+    ])
+    return md, best
+
+
+def write_risk_threshold(value, path=PREDICT_PATH):
+    text = open(path, encoding="utf-8").read()
+    new = f"RISK_THRESHOLD = {value}  # cheapest threshold under FP=INR 15, FN=INR 120 (set by src.train)"
+    text, n = re.subn(r"^RISK_THRESHOLD = .*$", new, text, flags=re.M)
+    assert n == 1, "RISK_THRESHOLD line not found in predict.py"
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
 def main():
     X_tr, X_te, y_tr, y_te = load_split()
     os.makedirs("models", exist_ok=True)
@@ -232,6 +275,14 @@ def main():
     write_section(REPORT_PATH, "tuning", md)
     joblib.dump(champ, MODEL_V2_PATH)
     print(md)
+    md_t, best_t = threshold_section(champ, champ_name, X_te, y_te)
+    write_section(REPORT_PATH, "threshold", md_t)
+    write_risk_threshold(best_t)
+    import importlib
+    import src.predict as predict
+    importlib.reload(predict)
+    assert predict.RISK_THRESHOLD == best_t, (predict.RISK_THRESHOLD, best_t)
+    print(md_t)
 
 
 if __name__ == "__main__":
