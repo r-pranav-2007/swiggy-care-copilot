@@ -7,6 +7,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (accuracy_score, confusion_matrix, f1_score, precision_score,
                              recall_score, roc_auc_score)
@@ -252,6 +253,65 @@ def write_risk_threshold(value, path=PREDICT_PATH):
         f.write(text)
 
 
+DELAY_FEATURES = {"actual_delivery_min", "delay_min", "delay_ratio"}
+
+
+def interpretation_section(rf_best, X_tr, X_te, y_tr, y_te):
+    scaler = StandardScaler().fit(X_tr)
+    Xs = pd.DataFrame(scaler.transform(X_tr), columns=X_tr.columns)
+    zero_counts, removed = {}, {}
+    for pen, ratio in [("l2", 0), ("l1", 1)]:  # l1_ratio replaces the deprecated penalty argument
+        lr = LogisticRegression(C=0.1, l1_ratio=ratio, solver="liblinear", random_state=RANDOM_STATE).fit(Xs, y_tr)
+        coef = pd.Series(lr.coef_[0], index=X_tr.columns)
+        zero_counts[pen] = int((coef == 0).sum())
+        removed[pen] = list(coef.index[coef == 0])
+    # random forest: OOB and impurity importance (tuned grid best_estimator_)
+    imp = pd.Series(rf_best.feature_importances_, index=X_tr.columns).sort_values(ascending=False)
+    top = imp.head(10)
+    pi = permutation_importance(rf_best, X_te, y_te, scoring="roc_auc", n_repeats=10,
+                                random_state=RANDOM_STATE)
+    pim = pd.DataFrame({"mean": pi.importances_mean, "std": pi.importances_std}, index=X_tr.columns)
+    tbl = pd.DataFrame({"feature": top.index, "impurity_importance": top.values.round(4)})
+    tbl["perm_auc_drop_mean"] = pim.loc[top.index, "mean"].values.round(4)
+    tbl["perm_auc_drop_std"] = pim.loc[top.index, "std"].values.round(4)
+    tbl["no_real_signal"] = ["yes" if m - 2 * sd <= 0 else "no" for m, sd in
+                             zip(pim.loc[top.index, "mean"], pim.loc[top.index, "std"])]
+    noise = [f for f, flag in zip(tbl["feature"], tbl["no_real_signal"]) if flag == "yes"]
+    lead = list(top.index[:3])
+    delay_lead = [f for f in lead if f in DELAY_FEATURES]
+    rating_rank = (list(top.index).index("restaurant_rating") + 1) if "restaurant_rating" in top.index else None
+    sense = (f"The three most important features are {', '.join(lead)}"
+             + (f"; the delay-related {', '.join(delay_lead)} lead, which makes business sense because a late "
+                "delivery is the most direct cause of a refund request. " if delay_lead else
+                "; none of them is a delay measure, which is surprising for refunds driven by late delivery. ")
+             + (f"restaurant_rating ranks {rating_rank} of the top 10, which also fits: poorly rated restaurants "
+                "produce more complaints." if rating_rank else
+                "restaurant_rating is not in the top 10, which is surprising."))
+    noise_sentence = (f"Features in the top 10 with no real signal (mean - 2 x std <= 0 on test ROC AUC drop): "
+                      f"{', '.join(noise)}." if noise else
+                      "Every one of the top 10 features has mean - 2 x std above 0, so none is flagged as noise.")
+    md = "\n".join([
+        "## Regularization and interpretation\n",
+        "### L1 vs L2 logistic regression\n",
+        "Same standardised training data (scaler fitted on the training part), C=0.1, random_state=42, "
+        "solver=\"liblinear\". liblinear is used because the default lbfgs solver does not support the L1 penalty "
+        "and raises an error. The penalty is set with l1_ratio (0 = L2, 1 = L1) because the penalty argument is "
+        "deprecated in scikit-learn 1.8; the coefficients are identical to penalty=\"l2\" / \"l1\".\n",
+        f"- L2: {zero_counts['l2']} of {X_tr.shape[1]} coefficients are exactly 0.",
+        f"- L1: {zero_counts['l1']} of {X_tr.shape[1]} coefficients are exactly 0.",
+        f"- Features removed by L1: {', '.join(removed['l1']) if removed['l1'] else 'none'}.\n",
+        "### Random forest (tuned, grid best_estimator_)\n",
+        f"Out-of-bag score (accuracy): {rf_best.oob_score_:.4f}.\n",
+        "Top 10 impurity importances, with permutation importance on the test set (scoring=\"roc_auc\", "
+        "n_repeats=10, random_state=42; the value is the mean drop in AUC when the feature is shuffled; "
+        "for reporting only, nothing is chosen from it):\n",
+        tbl.to_markdown(index=False, disable_numparse=True) + "\n",
+        sense + "\n",
+        noise_sentence + "\n",
+    ])
+    return md
+
+
 def main():
     X_tr, X_te, y_tr, y_te = load_split()
     os.makedirs("models", exist_ok=True)
@@ -273,6 +333,7 @@ def main():
     rf, xgb = run_tuning(X_tr, y_tr)
     md, champ, champ_name = tuning_section(rf, xgb, X_te, y_te, lr_cv)
     write_section(REPORT_PATH, "tuning", md)
+    write_section(REPORT_PATH, "interpretation", interpretation_section(rf.best_estimator_, X_tr, X_te, y_tr, y_te))
     joblib.dump(champ, MODEL_V2_PATH)
     print(md)
     md_t, best_t = threshold_section(champ, champ_name, X_te, y_te)

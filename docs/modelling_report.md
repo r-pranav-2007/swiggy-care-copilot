@@ -135,3 +135,38 @@ The cheapest threshold is 0.2 (total cost INR 6720), recorded as RISK_THRESHOLD 
 
 Limitation: this threshold was chosen on the test set, which is a known limitation; a separate validation split would be better.
 <!-- END threshold -->
+
+<!-- BEGIN interpretation -->
+## Regularization and interpretation
+
+### L1 vs L2 logistic regression
+
+Same standardised training data (scaler fitted on the training part), C=0.1, random_state=42, solver="liblinear". liblinear is used because the default lbfgs solver does not support the L1 penalty and raises an error. The penalty is set with l1_ratio (0 = L2, 1 = L1) because the penalty argument is deprecated in scikit-learn 1.8; the coefficients are identical to penalty="l2" / "l1".
+
+- L2: 0 of 41 coefficients are exactly 0.
+- L1: 26 of 41 coefficients are exactly 0.
+- Features removed by L1: order_value_inr, delivery_distance_km, promised_eta_min, actual_delivery_min, customer_age, customer_tenure_days, is_high_value_order, order_month, order_dayofweek, is_weekend, delay_ratio, value_per_item, membership_level_code, city_tier_Metro, city_tier_Tier-2, cuisine_category_North Indian, cuisine_category_South Indian, payment_mode_Card, payment_mode_Cash on Delivery, payment_mode_Wallet, weather_Clear, weather_Rain, distance_band_2-4km, distance_band_4-6km, segment_0, segment_1.
+
+### Random forest (tuned, grid best_estimator_)
+
+Out-of-bag score (accuracy): 0.9034.
+
+Top 10 impurity importances, with permutation importance on the test set (scoring="roc_auc", n_repeats=10, random_state=42; the value is the mean drop in AUC when the feature is shuffled; for reporting only, nothing is chosen from it):
+
+| feature              | impurity_importance   | perm_auc_drop_mean   | perm_auc_drop_std   | no_real_signal   |
+|:---------------------|:----------------------|:---------------------|:--------------------|:-----------------|
+| delay_min            | 0.4159                | 0.0457               | 0.0163              | no               |
+| delay_ratio          | 0.2132                | 0.0516               | 0.0192              | no               |
+| actual_delivery_min  | 0.1683                | 0.0134               | 0.0051              | no               |
+| restaurant_rating    | 0.0702                | 0.0208               | 0.0079              | no               |
+| delivery_distance_km | 0.0173                | -0.0015              | 0.0019              | yes              |
+| promised_eta_min     | 0.017                 | -0.0011              | 0.0016              | yes              |
+| value_per_item       | 0.0158                | -0.0002              | 0.0007              | yes              |
+| order_value_inr      | 0.0091                | 0.0001               | 0.0008              | yes              |
+| order_hour           | 0.0089                | -0.0025              | 0.001               | yes              |
+| items_count          | 0.0084                | 0.0005               | 0.0007              | yes              |
+
+The three most important features are delay_min, delay_ratio, actual_delivery_min; the delay-related delay_min, delay_ratio, actual_delivery_min lead, which makes business sense because a late delivery is the most direct cause of a refund request. restaurant_rating ranks 4 of the top 10, which also fits: poorly rated restaurants produce more complaints.
+
+Features in the top 10 with no real signal (mean - 2 x std <= 0 on test ROC AUC drop): delivery_distance_km, promised_eta_min, value_per_item, order_value_inr, order_hour, items_count.
+<!-- END interpretation -->
