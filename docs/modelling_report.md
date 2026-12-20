@@ -170,3 +170,28 @@ The three most important features are delay_min, delay_ratio, actual_delivery_mi
 
 Features in the top 10 with no real signal (mean - 2 x std <= 0 on test ROC AUC drop): delivery_distance_km, promised_eta_min, value_per_item, order_value_inr, order_hour, items_count.
 <!-- END interpretation -->
+
+<!-- BEGIN fairness -->
+## Fairness check (Metro vs Tier-2)
+
+Champion (model_v2) on the test set at RISK_THRESHOLD = 0.2.
+
+| city_tier   | n_orders   | n_positives   | share_predicted_risky   | recall   | precision   | mean_delay_min   |
+|:------------|:-----------|:--------------|:------------------------|:---------|:------------|:-----------------|
+| Metro       | 634        | 67            | 0.1199                  | 0.4179   | 0.3684      | 13.9038          |
+| Tier-2      | 166        | 18            | 0.2048                  | 0.5556   | 0.2941      | 18.4880          |
+
+| metric                                     | abs_gap   | acceptable (gap <= 0.10)   |
+|:-------------------------------------------|:----------|:---------------------------|
+| demographic parity (share predicted risky) | 0.0849    | yes                        |
+| equalized odds, recall                     | 0.1376    | no                         |
+| equalized odds, precision                  | 0.0743    | yes                        |
+
+Rule used: a gap of at most 0.10 (absolute) is treated as acceptable. The demographic parity (share predicted risky) gap is 0.0849, which is acceptable. The equalized odds, recall gap is 0.1376, which is not acceptable. The equalized odds, precision gap is 0.0743, which is acceptable.
+
+Tier-2 has only 18 positive test orders (of 166), so every gap here is indicative only; one more or fewer caught refund moves Tier-2 recall by several percentage points.
+
+The share of orders predicted risky is higher in Tier-2 (0.2048 vs 0.1199 in Metro), and this partly reflects real extra delay in the data: the mean delay on Tier-2 test orders is 18.49 min against 13.90 min in Metro.
+
+The recall gap is not acceptable under this rule (Tier-2 recall 0.5556 vs Metro 0.4179, so Tier-2 refunds are caught more often). Mitigation I would try: choose a separate decision threshold for each city tier to equalise recall, selecting the thresholds on a validation split (not the test set) and re-checking the gaps on the test set.
+<!-- END fairness -->

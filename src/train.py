@@ -312,6 +312,59 @@ def interpretation_section(rf_best, X_tr, X_te, y_tr, y_te):
     return md
 
 
+GAP_RULE = 0.10
+
+
+def fairness_section(champ, X_te, y_te, threshold):
+    proba = champ.predict_proba(X_te)[:, 1]
+    pred = (proba >= threshold).astype(int)
+    rows = {}
+    for g, col in [("Metro", "city_tier_Metro"), ("Tier-2", "city_tier_Tier-2")]:
+        mask = (X_te[col] == 1).to_numpy()
+        yt, yp = y_te.to_numpy()[mask], pred[mask]
+        rows[g] = {"n_orders": int(mask.sum()), "n_positives": int(yt.sum()),
+                   "share_predicted_risky": yp.mean(), "recall": recall_score(yt, yp),
+                   "precision": precision_score(yt, yp, zero_division=0),
+                   "mean_delay_min": float(X_te.loc[mask, "delay_min"].mean())}
+    t = pd.DataFrame(rows).T
+    gaps = {k: abs(rows["Metro"][k] - rows["Tier-2"][k]) for k in ["share_predicted_risky", "recall", "precision"]}
+    label = {"share_predicted_risky": "demographic parity (share predicted risky)",
+             "recall": "equalized odds, recall", "precision": "equalized odds, precision"}
+    shown = t.copy()
+    for c in ["share_predicted_risky", "recall", "precision", "mean_delay_min"]:
+        shown[c] = shown[c].map(lambda v: f"{v:.4f}")
+    shown = shown.rename_axis("city_tier").reset_index()
+    for c in ["n_orders", "n_positives"]:
+        shown[c] = shown[c].map(lambda v: str(int(float(v))))
+    gap_tbl = pd.DataFrame([{"metric": label[k], "abs_gap": f"{v:.4f}",
+                             "acceptable (gap <= {:.2f})".format(GAP_RULE): "yes" if v <= GAP_RULE else "no"}
+                            for k, v in gaps.items()])
+    t2, me = rows["Tier-2"], rows["Metro"]
+    higher = "higher" if t2["share_predicted_risky"] > me["share_predicted_risky"] else "not higher"
+    md = "\n".join([
+        "## Fairness check (Metro vs Tier-2)\n",
+        f"Champion (model_v2) on the test set at RISK_THRESHOLD = {threshold}.\n",
+        shown.to_markdown(index=False, disable_numparse=True) + "\n",
+        gap_tbl.to_markdown(index=False, disable_numparse=True) + "\n",
+        f"Rule used: a gap of at most {GAP_RULE:.2f} (absolute) is treated as acceptable. "
+        + " ".join(f"The {label[k]} gap is {v:.4f}, which is {'acceptable' if v <= GAP_RULE else 'not acceptable'}."
+                   for k, v in gaps.items()) + "\n",
+        f"Tier-2 has only {t2['n_positives']} positive test orders (of {t2['n_orders']}), so every gap here is "
+        "indicative only; one more or fewer caught refund moves Tier-2 recall by several percentage points.\n",
+        f"The share of orders predicted risky is {higher} in Tier-2 ({t2['share_predicted_risky']:.4f} vs "
+        f"{me['share_predicted_risky']:.4f} in Metro), and this partly reflects real extra delay in the data: "
+        f"the mean delay on Tier-2 test orders is {t2['mean_delay_min']:.2f} min against "
+        f"{me['mean_delay_min']:.2f} min in Metro.\n",
+        (f"The recall gap is not acceptable under this rule (Tier-2 recall {t2['recall']:.4f} vs Metro "
+         f"{me['recall']:.4f}, so Tier-2 refunds are caught {'more' if t2['recall'] > me['recall'] else 'less'} "
+         "often). " if gaps["recall"] > GAP_RULE else "No gap breaks the rule. ")
+        + "Mitigation I would try: choose a separate decision threshold for each city tier to equalise "
+        "recall, selecting the thresholds on a validation split (not the test set) and re-checking the gaps on "
+        "the test set.\n",
+    ])
+    return md, gaps
+
+
 def main():
     X_tr, X_te, y_tr, y_te = load_split()
     os.makedirs("models", exist_ok=True)
@@ -344,6 +397,9 @@ def main():
     importlib.reload(predict)
     assert predict.RISK_THRESHOLD == best_t, (predict.RISK_THRESHOLD, best_t)
     print(md_t)
+    md_f, gaps = fairness_section(champ, X_te, y_te, predict.RISK_THRESHOLD)
+    write_section(REPORT_PATH, "fairness", md_f)
+    print(md_f)
 
 
 if __name__ == "__main__":
