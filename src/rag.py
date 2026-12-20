@@ -176,12 +176,137 @@ def embeddings_section(v_sec, v_fix, sec_store, fix_store):
     return md
 
 
+# ---------------------------------------------------------------- retrieval evaluation
+QUESTIONS = [
+    (1, "My food reached after an hour, do I get anything for the wait?", "P01"),
+    (2, "How long until the money is back in my bank account after cancelling?", "P02"),
+    (3, "They forgot to include my raita", "P03"),
+    (4, "The biryani was stone cold and soggy when it arrived", "P04"),
+    (5, "Amount debited from my UPI but the order did not go through", "P05"),
+    (6, "Can I pay by cash for a 3000 rupee order?", "P06"),
+    (7, "I changed my mind right after placing the order, any charge?", "P07"),
+    (8, "Can I use two coupons together?", "P08"),
+    (9, "I got a new SIM and need to update my registered number", "P09"),
+    (10, "The app freezes whenever I open the cart", "P10"),
+    (11, "Do Gold members pay delivery fee on small orders?", "P11"),
+    (12, "Nobody solved my issue for three days, who do I talk to?", "P12"),
+]
+
+
+def _words(s):
+    from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
+    return [w for w in re.sub(r"[^a-z0-9\s]", " ", s.lower()).split() if w not in ENGLISH_STOP_WORDS]
+
+
+def keyword_retrieve(query, k=3, store=None):
+    """Score = number of distinct query words (stop words removed) found in the chunk's words.
+
+    Ties are broken by policy order (P01 first), because the sort is stable over the policy-ordered store.
+    """
+    store = _get_default_store() if store is None else store
+    q = set(_words(query))
+    scored = [{"chunk_id": c["chunk_id"], "policy_id": c["policy_id"], "text": c["text"],
+               "score": len(q & set(_words(c["text"])))} for c in store]
+    return sorted(scored, key=lambda r: -r["score"])[:k]
+
+
+def evaluate(sec_store, fix_store, sections):
+    span = {c["policy_id"]: (c["start"], c["end"]) for c in sections}
+    fixed_meta = {c["chunk_id"]: c for c in fix_store}
+    rows = []
+    for n, q, correct in QUESTIONS:
+        a, b = span[correct]
+        sem = retrieve(q, 3, sec_store)
+        fx = retrieve(q, 3, fix_store)
+        kw = keyword_retrieve(q, 3, sec_store)
+        fx_ok = [fixed_meta[r["chunk_id"]]["start"] < b and a < fixed_meta[r["chunk_id"]]["end"] for r in fx]
+        rows.append({
+            "n": n, "question": q, "correct": correct,
+            "sem_top1": sem[0]["policy_id"], "sem_score": sem[0]["score"],
+            "sem_hit1": sem[0]["policy_id"] == correct, "sem_hit3": correct in [r["policy_id"] for r in sem],
+            "fix_top1": fx[0]["chunk_id"], "fix_score": fx[0]["score"],
+            "fix_hit1": fx_ok[0], "fix_hit3": any(fx_ok),
+            "kw_top1": kw[0]["policy_id"], "kw_score": kw[0]["score"],
+            "kw_hit1": kw[0]["policy_id"] == correct, "kw_hit3": correct in [r["policy_id"] for r in kw],
+            "sem_top3": [r["policy_id"] for r in sem], "kw_top3": [r["policy_id"] for r in kw],
+        })
+    return pd.DataFrame(rows)
+
+
+# Written by reading the results: question number -> vocabulary gap (keyword fails, semantic succeeds at hit@1).
+VOCAB_GAPS = {
+    2: "\"money ... back in my bank account\" vs the policy's \"refunds go back to the original payment method\"",
+    3: "\"forgot to include my raita\" vs \"missing or incorrect item\" (no shared word at all)",
+    5: "\"debited ... did not go through\" vs \"deducted ... not confirmed\"",
+    6: "\"3000 rupee\" vs \"2000 INR\", and \"order\" vs \"Orders\" (plural), so only \"cash\" matched and six chunks tied at 1",
+    8: "\"two coupons together\" vs \"one promo code ... not combinable\" (no shared word at all)",
+}
+# Likely reasons for semantic failures at hit@1.
+SEMANTIC_REASONS = {
+    1: "\"food reached after an hour\" overlaps P04's \"food ... within 1 hour of delivery\", while P01 states its "
+       "limits in minutes (\"30 minutes or more after the promised ETA\") and never mentions food; the correct "
+       "policy is still second (hit@3).",
+    12: "\"three days ... who do I talk to\" has no counterpart in P12, which says \"48 hours\" and \"senior care "
+        "executive\"; the days-vs-hours unit mismatch and the generic complaint wording let P03 (care handling a "
+        "reported problem) score higher, and P12 is not in the top 3.",
+}
+
+
+def _mark(hit):
+    return "hit" if hit else "miss"
+
+
+def evaluation_section(df):
+    n = len(df)
+    summ = pd.DataFrame([
+        {"method": m, "hit@1": f"{int(df[a].sum())}/{n} ({df[a].mean() * 100:.1f}%)",
+         "hit@3": f"{int(df[b].sum())}/{n} ({df[b].mean() * 100:.1f}%)"}
+        for m, a, b in [("semantic, section chunks", "sem_hit1", "sem_hit3"),
+                        ("semantic, fixed-size chunks", "fix_hit1", "fix_hit3"),
+                        ("keyword baseline, section chunks", "kw_hit1", "kw_hit3")]])
+    detail = pd.DataFrame([{
+        "#": r.n, "question": r.question, "correct": r.correct,
+        "semantic (section) top-1": f"{r.sem_top1} {r.sem_score:.3f} {_mark(r.sem_hit1)}",
+        "semantic (fixed) top-1": f"{r.fix_top1} {r.fix_score:.3f} {_mark(r.fix_hit1)}",
+        "keyword top-1": f"{r.kw_top1} {int(r.kw_score)} {_mark(r.kw_hit1)}"} for r in df.itertuples()])
+    gap_rows = df[(~df.kw_hit1) & df.sem_hit1]
+    fail_rows = df[~df.sem_hit1]
+    assert set(gap_rows["n"]) == set(VOCAB_GAPS), (set(gap_rows["n"]), set(VOCAB_GAPS))
+    assert set(fail_rows["n"]) == set(SEMANTIC_REASONS), (set(fail_rows["n"]), set(SEMANTIC_REASONS))
+    gaps = pd.DataFrame([{"#": r.n, "question": r.question, "correct": r.correct, "keyword top-1": r.kw_top1,
+                          "vocabulary gap": VOCAB_GAPS[r.n]} for r in gap_rows.itertuples()])
+    fails = pd.DataFrame([{"#": r.n, "question": r.question, "correct": r.correct,
+                           "semantic top-1": r.sem_top1, "correct policy in top 3": "yes" if r.sem_hit3 else "no",
+                           "likely reason": SEMANTIC_REASONS[r.n]} for r in fail_rows.itertuples()])
+    md = "\n".join([
+        "## Retrieval evaluation (12 labelled questions)\n",
+        "Methods: semantic retrieval on the section chunks; semantic retrieval on the fixed-size chunks (a chunk "
+        "is correct if its [start, end) character range overlaps the correct policy's section, so a fixed chunk "
+        "that also contains part of a neighbouring policy still counts); and a keyword baseline on the section "
+        "chunks. The keyword score is the number of distinct query words found in the chunk after lowercasing, "
+        "removing punctuation and removing scikit-learn English stop words (exact word match, no stemming). "
+        "Ties are broken by policy order (P01 first), including the all-zero case.\n",
+        summ.to_markdown(index=False) + "\n",
+        "### Every question, top-1 result of each method\n",
+        "Cells show the top-1 chunk, its score (cosine similarity, or number of matched query words for the "
+        "keyword baseline) and whether it is correct.\n",
+        detail.to_markdown(index=False, disable_numparse=True) + "\n",
+        "### Where keyword search fails and semantic (section) retrieval succeeds (hit@1)\n",
+        gaps.to_markdown(index=False, disable_numparse=True) + "\n",
+        "### Where semantic (section) retrieval misses at hit@1\n",
+        fails.to_markdown(index=False, disable_numparse=True) + "\n",
+    ])
+    return md
+
+
 def main():
     text = read_handbook()
     write_section(REPORT_PATH, "chunking", chunking_section(text))
     sec_store, fix_store, v_sec, v_fix = build_stores(text)
     write_section(REPORT_PATH, "embeddings_store", embeddings_section(v_sec, v_fix, sec_store, fix_store))
-    print(open(REPORT_PATH, encoding="utf-8").read().split("<!-- BEGIN embeddings_store -->")[1])
+    df = evaluate(sec_store, fix_store, section_chunks(text))
+    write_section(REPORT_PATH, "retrieval_eval", evaluation_section(df))
+    print(open(REPORT_PATH, encoding="utf-8").read().split("<!-- BEGIN retrieval_eval -->")[1])
 
 
 if __name__ == "__main__":

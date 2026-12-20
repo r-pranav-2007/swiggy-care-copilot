@@ -60,3 +60,51 @@ cosine_sim(a, b) = dot(a, b) / (norm(a) x norm(b)), implemented with numpy. It w
 
 retrieve(query, k=3, store=None) embeds the query with the same model, scores every chunk with cosine_sim and returns the top k as {chunk_id, policy_id, text, score}, sorted by descending score (the sorting is asserted on a test query). With store=None it uses the section store, loaded once and cached.
 <!-- END embeddings_store -->
+
+<!-- BEGIN retrieval_eval -->
+## Retrieval evaluation (12 labelled questions)
+
+Methods: semantic retrieval on the section chunks; semantic retrieval on the fixed-size chunks (a chunk is correct if its [start, end) character range overlaps the correct policy's section, so a fixed chunk that also contains part of a neighbouring policy still counts); and a keyword baseline on the section chunks. The keyword score is the number of distinct query words found in the chunk after lowercasing, removing punctuation and removing scikit-learn English stop words (exact word match, no stemming). Ties are broken by policy order (P01 first), including the all-zero case.
+
+| method                           | hit@1         | hit@3         |
+|:---------------------------------|:--------------|:--------------|
+| semantic, section chunks         | 10/12 (83.3%) | 11/12 (91.7%) |
+| semantic, fixed-size chunks      | 10/12 (83.3%) | 11/12 (91.7%) |
+| keyword baseline, section chunks | 5/12 (41.7%)  | 8/12 (66.7%)  |
+
+### Every question, top-1 result of each method
+
+Cells show the top-1 chunk, its score (cosine similarity, or number of matched query words for the keyword baseline) and whether it is correct.
+
+| #   | question                                                              | correct   | semantic (section) top-1   | semantic (fixed) top-1   | keyword top-1   |
+|:----|:----------------------------------------------------------------------|:----------|:---------------------------|:-------------------------|:----------------|
+| 1   | My food reached after an hour, do I get anything for the wait?        | P01       | P04 0.446 miss             | F04 0.410 miss           | P04 2 miss      |
+| 2   | How long until the money is back in my bank account after cancelling? | P02       | P02 0.534 hit              | F02 0.482 hit            | P05 1 miss      |
+| 3   | They forgot to include my raita                                       | P03       | P03 0.308 hit              | F03 0.274 hit            | P01 0 miss      |
+| 4   | The biryani was stone cold and soggy when it arrived                  | P04       | P04 0.276 hit              | F04 0.249 hit            | P04 1 hit       |
+| 5   | Amount debited from my UPI but the order did not go through           | P05       | P05 0.519 hit              | F05 0.471 hit            | P02 2 miss      |
+| 6   | Can I pay by cash for a 3000 rupee order?                             | P06       | P06 0.551 hit              | F07 0.499 hit            | P01 1 miss      |
+| 7   | I changed my mind right after placing the order, any charge?          | P07       | P07 0.409 hit              | F08 0.478 hit            | P07 3 hit       |
+| 8   | Can I use two coupons together?                                       | P08       | P08 0.425 hit              | F09 0.380 hit            | P01 0 miss      |
+| 9   | I got a new SIM and need to update my registered number               | P09       | P09 0.491 hit              | F10 0.365 hit            | P09 2 hit       |
+| 10  | The app freezes whenever I open the cart                              | P10       | P10 0.531 hit              | F12 0.411 hit            | P10 1 hit       |
+| 11  | Do Gold members pay delivery fee on small orders?                     | P11       | P11 0.662 hit              | F07 0.484 miss           | P11 4 hit       |
+| 12  | Nobody solved my issue for three days, who do I talk to?              | P12       | P03 0.332 miss             | F14 0.304 hit            | P02 1 miss      |
+
+### Where keyword search fails and semantic (section) retrieval succeeds (hit@1)
+
+| #   | question                                                              | correct   | keyword top-1   | vocabulary gap                                                                                                |
+|:----|:----------------------------------------------------------------------|:----------|:----------------|:--------------------------------------------------------------------------------------------------------------|
+| 2   | How long until the money is back in my bank account after cancelling? | P02       | P05             | "money ... back in my bank account" vs the policy's "refunds go back to the original payment method"          |
+| 3   | They forgot to include my raita                                       | P03       | P01             | "forgot to include my raita" vs "missing or incorrect item" (no shared word at all)                           |
+| 5   | Amount debited from my UPI but the order did not go through           | P05       | P02             | "debited ... did not go through" vs "deducted ... not confirmed"                                              |
+| 6   | Can I pay by cash for a 3000 rupee order?                             | P06       | P01             | "3000 rupee" vs "2000 INR", and "order" vs "Orders" (plural), so only "cash" matched and six chunks tied at 1 |
+| 8   | Can I use two coupons together?                                       | P08       | P01             | "two coupons together" vs "one promo code ... not combinable" (no shared word at all)                         |
+
+### Where semantic (section) retrieval misses at hit@1
+
+| #   | question                                                       | correct   | semantic top-1   | correct policy in top 3   | likely reason                                                                                                                                                                                                                                                           |
+|:----|:---------------------------------------------------------------|:----------|:-----------------|:--------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| 1   | My food reached after an hour, do I get anything for the wait? | P01       | P04              | yes                       | "food reached after an hour" overlaps P04's "food ... within 1 hour of delivery", while P01 states its limits in minutes ("30 minutes or more after the promised ETA") and never mentions food; the correct policy is still second (hit@3).                             |
+| 12  | Nobody solved my issue for three days, who do I talk to?       | P12       | P03              | no                        | "three days ... who do I talk to" has no counterpart in P12, which says "48 hours" and "senior care executive"; the days-vs-hours unit mismatch and the generic complaint wording let P03 (care handling a reported problem) score higher, and P12 is not in the top 3. |
+<!-- END retrieval_eval -->
