@@ -24,6 +24,7 @@ Ordered commands (later Parts are added as they are built):
     .venv\Scripts\python.exe -m src.segments
     .venv\Scripts\python.exe -m src.train
     .venv\Scripts\python.exe -m src.predict
+    .venv\Scripts\python.exe -m src.text
 
 generate_data writes data/raw/. src.data writes the raw audit (docs/data_audit.md). src.eda writes
 docs/eda_findings.md. src.features writes the cleaned and feature tables in data/processed/,
@@ -35,6 +36,7 @@ models/model_v1.pkl, model_v2.pkl, feature_columns.json and model_registry.md, a
 The tuning searches are cached in models/rf_tuned.pkl, xgb_tuned.pkl and tuning_results.json; src.train loads them
 (about 40 s instead of about 3 min) and re-runs the searches only with: .venv\Scripts\python.exe -m src.train --retune
 src.predict prints the predict_one vs predict_batch consistency checks.
+src.text writes docs/text_report.md (Part C: cleaning, BoW and TF-IDF, class balance, classifier 1) and models/ticket_tfidf_v1.pkl.
 Run src.data before src.features, because src.data rewrites the audit file first.
 
 ## Repository layout
