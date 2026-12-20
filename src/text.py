@@ -426,6 +426,159 @@ def classifier2_section(tickets):
     return md, macro_te
 
 
+CHOICE_PATH = os.path.join("models", "ticket_classifier_choice.json")
+CLF_NAMES = {"tfidf": "TF-IDF + logistic regression", "mlp": "MiniLM embeddings + PyTorch MLP"}
+
+# Likely causes, written by reading each misclassified test ticket (keyed by ticket_id).
+CAUSES = {
+    "T0646": "Second complaint (', also i was promised a refund ...') is a complete refund_status sentence "
+             "about as long as the food_quality clause, so the embedding blends both topics and refund wins.",
+    "T0514": "Distracting ', also the app crashes ...' clause is a full app_or_account complaint, while the true "
+             "refund_status clause ('money has not returned') never uses the word refund.",
+    "T0596": "True clause 'cancelled my order ... money has not returned' has no refund keyword, and the ', also' "
+             "clause ('wrong item ... forgot the extra side') is rich in wrong_or_missing_item vocabulary.",
+    "T0091": "Second complaint (promo code field / blank screen) is purely app_or_account, and 'stuck' in the true "
+             "late_delivery clause ('tracker is stuck') overlaps with app vocabulary.",
+    "T0685": "Distracting clause 'the item I paid for is missing in the delivery' carries strong "
+             "wrong_or_missing_item words (item, missing) that outweigh 'spilled' and 'packing was leaking'.",
+    "T0836": "Distracting clause about the delivery partner and tracker is a late_delivery sentence, and "
+             "'stuck' appears in both clauses, so the first clause (kyc verification) is out-voted.",
+    "T0177": "ALL-CAPS ticket whose true clause names an item ('cold coffee') and a second clause that is a "
+             "complete late_delivery complaint; 'cold' also overlaps with food_quality wording.",
+    "T0547": "Ambiguity between money topics: the ', also transaction declined ... balance reduced' clause is a "
+             "payment_failure sentence and 'bank' / 'received' appear in both refund and payment tickets.",
+    "T0756": "True clause ('update my delivery address in the application') is short and shares 'delivery' with "
+             "other categories, while the ', also wallet payment ... money is gone' clause is clearly payment_failure.",
+    "T0744": "ALL-CAPS ticket: the second complaint ('the app crashes every time I open the cart') is a full "
+             "app_or_account sentence that competes with the hygiene clause.",
+}
+
+
+def _fallback_cause(text):
+    return ("Second, distracting complaint after ', also'." if ", also" in text.lower()
+            else "Ambiguous wording with vocabulary shared by several categories.")
+
+
+def _predictions(tickets):
+    """Predictions of both saved classifiers for every ticket (loaded from the saved files)."""
+    import json
+
+    import joblib
+    import torch
+    labels = json.load(open(LABELS_PATH, encoding="utf-8"))
+    p1 = pd.Series(joblib.load(TFIDF_MODEL_PATH).predict(tickets["ticket_text"]), index=tickets.index)
+    m = make_mlp()
+    m.load_state_dict(torch.load(MLP_PATH))
+    m.eval()
+    with torch.no_grad():
+        pr = torch.softmax(m(torch.tensor(ticket_embeddings(tickets))), dim=1).numpy()
+    p2 = pd.Series([labels[i] for i in pr.argmax(axis=1)], index=tickets.index)
+    return labels, {"tfidf": p1, "mlp": p2}
+
+
+def compare_section(tickets):
+    import json
+
+    from sklearn.metrics import f1_score
+    labels, preds = _predictions(tickets)
+    _, te = load_split(tickets)
+    y = tickets["category"]
+    f1s = {k: per_class_table(y[te], p[te], labels).set_index("category")["f1"] for k, p in preds.items()}
+    macro = {k: f1_score(y[te], p[te], average="macro") for k, p in preds.items()}
+    comp = pd.DataFrame({CLF_NAMES[k]: f1s[k].map(lambda v: f"{v:.4f}") for k in preds})
+    comp.loc["MACRO-F1"] = [f"{macro[k]:.4f}" for k in preds]
+    comp = comp.rename_axis("category").reset_index()
+    wrong = {k: set(tickets.index[te & (p != y)]) for k, p in preds.items()}
+    best = max(macro, key=macro.get)
+    other = "tfidf" if best == "mlp" else "mlp"
+    order = [i for i in tickets.index if i in wrong[best]] + [i for i in tickets.index if i in wrong[other]
+                                                               and i not in wrong[best]]
+    rows = []
+    for i in order:
+        t = tickets.loc[i]
+        who = " and ".join(CLF_NAMES[k] for k in ["tfidf", "mlp"] if i in wrong[k])
+        pred_txt = " / ".join(dict.fromkeys(preds[k][i] for k in ["tfidf", "mlp"] if i in wrong[k]))
+        rows.append({"ticket_id": t["ticket_id"], "text": t["ticket_text"], "true": t["category"],
+                     "predicted": pred_txt, "which classifier": who,
+                     "likely cause": CAUSES.get(t["ticket_id"], _fallback_cause(t["ticket_text"]))})
+    errs = pd.DataFrame(rows)
+    assert errs["ticket_id"].is_unique and len(errs) >= 5
+    with open(CHOICE_PATH, "w", encoding="utf-8") as f:
+        json.dump({"chosen": best, "name": CLF_NAMES[best], "test_macro_f1": macro}, f, indent=2)
+    n_err = {k: len(wrong[k]) for k in wrong}
+    conf, cat = classify_ticket_with_confidence("my order has not arrived and it is late")
+    assert cat == "late_delivery", cat
+    md = "\n".join([
+        "## Comparison of the two classifiers\n",
+        "Test-set F1 per class and macro-F1 (same 180 test tickets):\n",
+        comp.to_markdown(index=False, disable_numparse=True) + "\n",
+        f"Test errors: {CLF_NAMES['tfidf']} {n_err['tfidf']}, {CLF_NAMES['mlp']} {n_err['mlp']} of {int(te.sum())}.\n",
+        "### Error analysis\n",
+        f"Distinct misclassified test tickets, starting with the better classifier's ({CLF_NAMES[best]}) errors, then "
+        f"adding the other classifier's errors that the better one got right. \"predicted\" lists the wrong "
+        "label(s) in the order of the classifiers named. Causes were written by reading each ticket.\n",
+        errs.to_markdown(index=False, disable_numparse=True) + "\n",
+        "Every one of these tickets contains a second, distracting complaint after \", also\" "
+        f"({int(errs['text'].str.contains(', also', case=False).sum())} of {len(errs)}); this "
+        "is the main source of errors for both classifiers.\n",
+        "### Routing classifier\n",
+        f"We route with the {CLF_NAMES[best]}: it has the higher test macro-F1 ({macro[best]:.4f} vs "
+        f"{macro[other]:.4f}) and makes fewer test errors ({n_err[best]} vs {n_err[other]}). This choice was made on the "
+        "test set, as the brief allows, and the difference is only "
+        f"{abs(n_err['tfidf'] - n_err['mlp'])} tickets, so it is indicative rather than conclusive.\n",
+        "### classify_ticket\n",
+        "classify_ticket(text) in src/text.py returns (category, confidence) using the chosen classifier "
+        "(read from models/ticket_classifier_choice.json and loaded lazily once). "
+        f"classify_ticket(\"my order has not arrived and it is late\") returns ('{cat}', {conf:.4f}) "
+        "(category asserted to be late_delivery).\n",
+    ])
+    return md
+
+
+_clf = None
+
+
+def _load_classifier():
+    global _clf
+    if _clf is None:
+        import json
+
+        import joblib
+        import torch
+        choice = json.load(open(CHOICE_PATH, encoding="utf-8"))["chosen"]
+        labels = json.load(open(LABELS_PATH, encoding="utf-8"))
+        if choice == "tfidf":
+            _clf = ("tfidf", joblib.load(TFIDF_MODEL_PATH), labels)
+        else:
+            m = make_mlp()
+            m.load_state_dict(torch.load(MLP_PATH))
+            m.eval()
+            _clf = ("mlp", m, labels)
+    return _clf
+
+
+def classify_ticket_with_confidence(text):
+    """Return (confidence, category) using the chosen classifier."""
+    kind, model, labels = _load_classifier()
+    if kind == "tfidf":
+        proba = model.predict_proba([text])[0]
+        classes = list(model.classes_)
+    else:
+        import torch
+        with torch.no_grad():
+            proba = torch.softmax(model(torch.tensor(embed([embedding_text(text)]), dtype=torch.float32)),
+                                  dim=1)[0].numpy()
+        classes = labels
+    i = int(proba.argmax())
+    return float(proba[i]), classes[i]
+
+
+def classify_ticket(text):
+    """Route a ticket message: returns (category, confidence) from the chosen classifier."""
+    conf, cat = classify_ticket_with_confidence(text)
+    return cat, conf
+
+
 def main():
     tickets = read_tickets(TICKETS_PATH)
     write_section(REPORT_PATH, "cleaning", cleaning_section(tickets))
@@ -437,6 +590,8 @@ def main():
     md2, macro2 = classifier2_section(tickets)
     write_section(REPORT_PATH, "classifier2", md2)
     print("classifier 2 macro-F1:", round(macro2, 4))
+    write_section(REPORT_PATH, "comparison", compare_section(tickets))
+    print("classify_ticket:", classify_ticket("my order has not arrived and it is late"))
 
 
 if __name__ == "__main__":

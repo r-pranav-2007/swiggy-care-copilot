@@ -1,0 +1,8 @@
+{
+  "chosen": "mlp",
+  "name": "MiniLM embeddings + PyTorch MLP",
+  "test_macro_f1": {
+    "tfidf": 0.9500499548438923,
+    "mlp": 0.9777671216915094
+  }
+}

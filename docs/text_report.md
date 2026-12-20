@@ -191,3 +191,48 @@ The training loss falls from 1.6920 at epoch 10 to 0.0757 at epoch 200 (it still
 
 Weights (state_dict) are saved to models/ticket_mlp_v1.pt.
 <!-- END classifier2 -->
+
+<!-- BEGIN comparison -->
+## Comparison of the two classifiers
+
+Test-set F1 per class and macro-F1 (same 180 test tickets):
+
+| category              | TF-IDF + logistic regression   | MiniLM embeddings + PyTorch MLP   |
+|:----------------------|:-------------------------------|:----------------------------------|
+| app_or_account        | 0.9180                         | 0.9677                            |
+| food_quality          | 0.9655                         | 0.9831                            |
+| late_delivery         | 0.9508                         | 0.9831                            |
+| payment_failure       | 0.9677                         | 1.0000                            |
+| refund_status         | 0.9474                         | 0.9492                            |
+| wrong_or_missing_item | 0.9508                         | 0.9836                            |
+| MACRO-F1              | 0.9500                         | 0.9778                            |
+
+Test errors: TF-IDF + logistic regression 9, MiniLM embeddings + PyTorch MLP 4 of 180.
+
+### Error analysis
+
+Distinct misclassified test tickets, starting with the better classifier's (MiniLM embeddings + PyTorch MLP) errors, then adding the other classifier's errors that the better one got right. "predicted" lists the wrong label(s) in the order of the classifiers named. Causes were written by reading each ticket.
+
+| ticket_id   | text                                                                                                                                                         | true                  | predicted             | which classifier                                                 | likely cause                                                                                                                                                                                               |
+|:------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------|:----------------------|:-----------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| T0646       | The food was cold and tasted stale when it arrived, also i was promised a refund but nothing has come back to my account, this is urgent!!!                  | food_quality          | refund_status         | MiniLM embeddings + PyTorch MLP                                  | Second complaint (', also i was promised a refund ...') is a complete refund_status sentence about as long as the food_quality clause, so the embedding blends both topics and refund wins.                |
+| T0514       | cancelled my order last week and the money has not returned, also the app crashes every time I open the cart, thanks order #ORD000755 @support #worstservice | refund_status         | app_or_account        | TF-IDF + logistic regression and MiniLM embeddings + PyTorch MLP | Distracting ', also the app crashes ...' clause is a full app_or_account complaint, while the true refund_status clause ('money has not returned') never uses the word refund.                             |
+| T0596       | Cancelled my order last week and the money has not returned, also they packed the wrong item and forgot the extra side, this is urgent!!!                    | refund_status         | wrong_or_missing_item | TF-IDF + logistic regression and MiniLM embeddings + PyTorch MLP | True clause 'cancelled my order ... money has not returned' has no refund keyword, and the ', also' clause ('wrong item ... forgot the extra side') is rich in wrong_or_missing_item vocabulary.           |
+| T0091       | the delivery partner is taking forever and the tracker is stuck, also the promo code field does not load and the screen goes blank                           | late_delivery         | app_or_account        | TF-IDF + logistic regression and MiniLM embeddings + PyTorch MLP | Second complaint (promo code field / blank screen) is purely app_or_account, and 'stuck' in the true late_delivery clause ('tracker is stuck') overlaps with app vocabulary.                               |
+| T0685       | the masala dosa was spilled everywhere and the packing was leaking, also the item I paid for is missing in the delivery order #ORD001101                     | food_quality          | wrong_or_missing_item | TF-IDF + logistic regression                                     | Distracting clause 'the item I paid for is missing in the delivery' carries strong wrong_or_missing_item words (item, missing) that outweigh 'spilled' and 'packing was leaking'.                          |
+| T0836       | kyc verification is stuck and I cannot continue, also the delivery partner is taking forever and the tracker is stuck                                        | app_or_account        | late_delivery         | TF-IDF + logistic regression                                     | Distracting clause about the delivery partner and tracker is a late_delivery sentence, and 'stuck' appears in both clauses, so the first clause (kyc verification) is out-voted.                           |
+| T0177       | MY COLD COFFEE WAS NOT IN THE PACKAGE AT ALL, ALSO THE DELIVERY PARTNER IS TAKING FOREVER AND THE TRACKER IS STUCK order #ORD000288 @support #worstservice   | wrong_or_missing_item | late_delivery         | TF-IDF + logistic regression                                     | ALL-CAPS ticket whose true clause names an item ('cold coffee') and a second clause that is a complete late_delivery complaint; 'cold' also overlaps with food_quality wording.                            |
+| T0547       | refund shows processed but I have not received it in my bank, also transaction declined error but balance reduced, thanks                                    | refund_status         | payment_failure       | TF-IDF + logistic regression                                     | Ambiguity between money topics: the ', also transaction declined ... balance reduced' clause is a payment_failure sentence and 'bank' / 'received' appear in both refund and payment tickets.              |
+| T0756       | unable to update my delivery address in the application, also the wallet payment did not go through yet money is gone order #ORD001761                       | app_or_account        | payment_failure       | TF-IDF + logistic regression                                     | True clause ('update my delivery address in the application') is short and shares 'delivery' with other categories, while the ', also wallet payment ... money is gone' clause is clearly payment_failure. |
+| T0744       | FOUND A HAIR IN MY BUTTER NAAN, THIS IS UNHYGIENIC, ALSO THE APP CRASHES EVERY TIME I OPEN THE CART                                                          | food_quality          | app_or_account        | TF-IDF + logistic regression                                     | ALL-CAPS ticket: the second complaint ('the app crashes every time I open the cart') is a full app_or_account sentence that competes with the hygiene clause.                                              |
+
+Every one of these tickets contains a second, distracting complaint after ", also" (10 of 10); this is the main source of errors for both classifiers.
+
+### Routing classifier
+
+We route with the MiniLM embeddings + PyTorch MLP: it has the higher test macro-F1 (0.9778 vs 0.9500) and makes fewer test errors (4 vs 9). This choice was made on the test set, as the brief allows, and the difference is only 5 tickets, so it is indicative rather than conclusive.
+
+### classify_ticket
+
+classify_ticket(text) in src/text.py returns (category, confidence) using the chosen classifier (read from models/ticket_classifier_choice.json and loaded lazily once). classify_ticket("my order has not arrived and it is late") returns ('late_delivery', 0.9820) (category asserted to be late_delivery).
+<!-- END comparison -->

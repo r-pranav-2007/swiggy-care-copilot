@@ -36,7 +36,8 @@ models/model_v1.pkl, model_v2.pkl, feature_columns.json and model_registry.md, a
 The tuning searches are cached in models/rf_tuned.pkl, xgb_tuned.pkl and tuning_results.json; src.train loads them
 (about 40 s instead of about 3 min) and re-runs the searches only with: .venv\Scripts\python.exe -m src.train --retune
 src.predict prints the predict_one vs predict_batch consistency checks.
-src.text writes docs/text_report.md (Part C: cleaning, BoW and TF-IDF, class balance, classifier 1) and models/ticket_tfidf_v1.pkl.
+src.text writes docs/text_report.md (Part C: cleaning, BoW and TF-IDF, class balance, both classifiers, comparison and error analysis),
+models/ticket_tfidf_v1.pkl, ticket_mlp_v1.pt, ticket_labels.json, ticket_classifier_choice.json and data/processed/ticket_split.csv, ticket_embeddings.npy.
 Run src.data before src.features, because src.data rewrites the audit file first.
 
 ## Repository layout
