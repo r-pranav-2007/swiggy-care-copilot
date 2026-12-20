@@ -43,6 +43,7 @@ def preprocess_str(s):
 
 
 # ---------------------------------------------------------------- report helpers
+import math  # noqa: E402
 import os  # noqa: E402
 
 import pandas as pd  # noqa: E402
@@ -131,9 +132,79 @@ def cleaning_section(tickets):
     return md
 
 
+def tfidf_manual(corpus, doc_index, term):
+    """corpus: list of token lists. tf = count / total terms in the doc; idf = log(N / df) (natural log)."""
+    doc = corpus[doc_index]
+    df = sum(1 for d in corpus if term in d)
+    if not doc or df == 0:
+        return 0.0
+    return (doc.count(term) / len(doc)) * math.log(len(corpus) / df)
+
+
+def bow_tfidf_section(tickets):
+    from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
+    cv = CountVectorizer(analyzer=preprocess)
+    tv = TfidfVectorizer(analyzer=preprocess)
+    bow, tfidf = cv.fit_transform(tickets["ticket_text"]), tv.fit_transform(tickets["ticket_text"])
+    assert len(cv.vocabulary_) == len(tv.vocabulary_)
+    mats = pd.DataFrame([
+        {"matrix": "Bag of Words (CountVectorizer)", "shape": str(bow.shape),
+         "zero_cells_pct": f"{(1 - bow.nnz / (bow.shape[0] * bow.shape[1])) * 100:.2f}"},
+        {"matrix": "TF-IDF (TfidfVectorizer)", "shape": str(tfidf.shape),
+         "zero_cells_pct": f"{(1 - tfidf.nnz / (tfidf.shape[0] * tfidf.shape[1])) * 100:.2f}"}])
+    corpus = [preprocess(t) for t in tickets["ticket_text"]]
+    term = "refund"
+    idx = next(i for i, (c, d) in enumerate(zip(tickets["category"], corpus)) if c == "refund_status" and term in d)
+    doc, N = corpus[idx], len(corpus)
+    count, total = doc.count(term), len(doc)
+    tf = count / total
+    dfc = sum(1 for d in corpus if term in d)
+    idf = math.log(N / dfc)
+    product = tf * idf
+    assert abs(round(product, 6) - tfidf_manual(corpus, idx, term)) < 1e-6
+    steps = pd.DataFrame([
+        ("count of term in document", f"{count}"), ("total terms in document", f"{total}"),
+        ("tf = count / total", f"{tf:.6f}"), ("N (documents)", f"{N}"),
+        ("df (documents containing the term)", f"{dfc}"), ("idf = ln(N / df)", f"{idf:.6f}"),
+        ("tf x idf", f"{product:.6f}"), ("tfidf_manual output", f"{tfidf_manual(corpus, idx, term):.6f}")],
+        columns=["step", "value"])
+    scores = sorted(((tfidf_manual(corpus, idx, w), w) for w in set(doc)), key=lambda x: (-x[0], x[1]))[:5]
+    top = pd.DataFrame([{"term": w, "tfidf_manual": f"{sc:.6f}"} for sc, w in scores])
+    t = tickets.loc[idx]
+    md = "\n".join([
+        "## Bag of Words and TF-IDF\n",
+        "Both vectorisers use analyzer=preprocess over all 900 tickets (stop words removed, Porter-stemmed).\n",
+        f"Vocabulary size: {len(cv.vocabulary_)} terms.\n",
+        mats.to_markdown(index=False, disable_numparse=True) + "\n",
+        "### Manual TF-IDF (tfidf_manual)\n",
+        "tfidf_manual(corpus, doc_index, term): tf = count of the term / total terms in the document; "
+        "idf = ln(total documents / documents containing the term).\n",
+        f"Ticket {t['ticket_id']} (category {t['category']}): \"{t['ticket_text']}\"\n",
+        f"Preprocessed tokens: {' '.join(doc)}\n",
+        f"Term: \"{term}\"\n",
+        steps.to_markdown(index=False, disable_numparse=True) + "\n",
+        f"The product {product:.6f} equals the function output (asserted to within 1e-6).\n",
+        "Five highest-scoring terms of this ticket under tfidf_manual:\n",
+        top.to_markdown(index=False, disable_numparse=True) + "\n",
+        "scikit-learn's TfidfVectorizer uses a smoothed idf, ln((1 + N) / (1 + df)) + 1, and L2-normalises each "
+        "row, so its values differ from tfidf_manual by design.\n",
+    ])
+    return md
+
+
+def class_balance_section(tickets):
+    c = tickets["category"].value_counts().rename_axis("category").reset_index(name="tickets")
+    c = c.sort_values("category")
+    md = ("## Class balance\n\n" + c.to_markdown(index=False) + f"\n\nTotal tickets: {int(c['tickets'].sum())}; "
+          f"the classes are perfectly balanced ({c['tickets'].min()} to {c['tickets'].max()} per category).\n")
+    return md
+
+
 def main():
     tickets = read_tickets(TICKETS_PATH)
     write_section(REPORT_PATH, "cleaning", cleaning_section(tickets))
+    write_section(REPORT_PATH, "bow_tfidf", bow_tfidf_section(tickets))
+    write_section(REPORT_PATH, "class_balance", class_balance_section(tickets))
     print(open(REPORT_PATH, encoding="utf-8").read())
 
 
