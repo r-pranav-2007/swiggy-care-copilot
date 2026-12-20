@@ -1,0 +1,13 @@
+{
+  "fill_values": {
+    "restaurant_rating": 4.1,
+    "customer_age": 41.0
+  },
+  "order_value_iqr": {
+    "q1": 245.0,
+    "q3": 429.0,
+    "iqr": 184.0,
+    "lower_fence": -31.0,
+    "upper_fence": 705.0
+  }
+}

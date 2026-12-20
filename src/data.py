@@ -1,10 +1,13 @@
 """Data loading and auditing helpers for the Swiggy Care Copilot (Part A)."""
+import json
 import os
 
 import pandas as pd
 
 RAW_ORDERS = os.path.join("data", "raw", "orders.csv")
 AUDIT_REPORT = os.path.join("docs", "data_audit.md")
+CLEAN_PATH = os.path.join("data", "processed", "orders_clean.csv")
+STATS_PATH = os.path.join("models", "preprocess_stats.json")
 
 
 def read_orders(path):
@@ -15,6 +18,31 @@ def read_orders(path):
 def read_tickets(path):
     """Read the raw tickets CSV and return a DataFrame."""
     return pd.read_csv(path)
+
+
+def clean_orders(df, stats_path=STATS_PATH):
+    """Dedup, parse dates, median-impute rating and age, flag high-value orders (IQR rule).
+
+    Fill values and IQR fences are saved to stats_path so a single row can be preprocessed later.
+    """
+    out = df.drop_duplicates(keep="first").reset_index(drop=True)
+    out["order_date"] = pd.to_datetime(out["order_date"], format="%d-%m-%Y")
+    fills = {c: float(out[c].median()) for c in ["restaurant_rating", "customer_age"]}
+    out = out.fillna(fills)
+    q1, q3 = out["order_value_inr"].quantile(0.25), out["order_value_inr"].quantile(0.75)
+    iqr = q3 - q1
+    lo, hi = float(q1 - 1.5 * iqr), float(q3 + 1.5 * iqr)
+    out["is_high_value_order"] = (out["order_value_inr"] < lo) | (out["order_value_inr"] > hi)
+    assert len(out) == 4000, len(out)
+    assert out.isna().sum().sum() == 0
+    assert out["order_id"].is_unique
+    if stats_path:
+        os.makedirs(os.path.dirname(stats_path), exist_ok=True)
+        with open(stats_path, "w", encoding="utf-8") as f:
+            json.dump({"fill_values": fills,
+                       "order_value_iqr": {"q1": float(q1), "q3": float(q3), "iqr": float(iqr),
+                                           "lower_fence": lo, "upper_fence": hi}}, f, indent=2)
+    return out
 
 
 def audit_orders(df):
