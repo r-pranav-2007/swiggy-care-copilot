@@ -38,3 +38,25 @@ A missing or incorrect item must be reported within 2 hours of delivery. Care wi
 
 A cut in the middle of a word leaves fragments such as half a number or half a keyword, which an embedding model cannot read as the original term. Because the slices ignore policy boundaries, a chunk can also hold the end of one policy and the start of the next, mixing two rules in one vector, and a policy's amount can end up in a different chunk from the condition it belongs to.
 <!-- END chunking -->
+
+<!-- BEGIN embeddings_store -->
+## Embeddings, cosine similarity and the policy store
+
+Model: all-MiniLM-L6-v2 (reused from src/text.py, get_embedder/embed).
+
+| chunk set         | matrix shape   |
+|:------------------|:---------------|
+| section chunks    | (12, 384)      |
+| fixed-size chunks | (15, 384)      |
+
+Both matrices have 384 columns (asserted).
+
+cosine_sim(a, b) = dot(a, b) / (norm(a) x norm(b)), implemented with numpy. It was compared with sklearn.metrics.pairwise.cosine_similarity on 30 random vector pairs (seed 42) drawn from all 27 chunk vectors. Largest absolute difference: 1.067e-07 (asserted < 1e-6).
+
+### Stores
+
+- data/processed/policy_store.json: 12 section chunks, each with chunk_id, policy_id, text and vector.
+- data/processed/policy_store_fixed.json: 15 fixed-size chunks, each with chunk_id, start, end, text and vector.
+
+retrieve(query, k=3, store=None) embeds the query with the same model, scores every chunk with cosine_sim and returns the top k as {chunk_id, policy_id, text, score}, sorted by descending score (the sorting is asserted on a test query). With store=None it uses the section store, loaded once and cached.
+<!-- END embeddings_store -->
