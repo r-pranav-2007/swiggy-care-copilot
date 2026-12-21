@@ -390,3 +390,20 @@ Agreement check on 20 orders: largest difference between the in-memory predict_b
 - Batch: the nightly list of high-risk orders to check proactively and to queue for human review (P12); nobody is waiting, so throughput matters.
 - Real-time: the live chat agent and a single order lookup (/ask, /predict-risk); a customer or care executive is waiting, so the latency of one answer matters.
 - Why: here the batch call costs 0.0225 ms per order against 31.243 ms one at a time (about 1390 times less), because feature building and the model run once over all rows instead of once per request.
+
+<!-- BEGIN privacy -->
+## Privacy checks
+
+Written by src/privacy_check.py, which starts the API on localhost, sends /ask and DELETE /session requests and asserts each row. Not covered: the API has no authentication.
+
+| check                                                      | result   | detail                                                                                                            |
+|:-----------------------------------------------------------|:---------|:------------------------------------------------------------------------------------------------------------------|
+| no customer_id or customer_age in /ask responses or traces | pass     | 9 messages, 12 trace steps                                                                                        |
+| get_order_details returns only the fields the agent needs  | pass     | actual_delivery_min, city, delay_min, membership_level, order_id, order_value_inr, payment_mode, promised_eta_min |
+| DELETE /session/{session_id} removes an existing session   | pass     | status 200                                                                                                        |
+| the same session_id remembers nothing after deletion       | pass     | name and order ID are gone                                                                                        |
+| DELETE for an unknown session is refused                   | pass     | status 404                                                                                                        |
+| session memory is not written to disk                      | pass     | no file in the repository was created or modified while 12 messages were handled                                  |
+| clear_session empties key facts, buffer and vectors        | pass     | checked on the Memory object itself                                                                               |
+| no name, phone, email or address column in the raw data    | pass     | orders.csv and tickets.csv headers                                                                                |
+<!-- END privacy -->

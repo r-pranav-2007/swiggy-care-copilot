@@ -4,6 +4,7 @@ Run: python -m src.api_log
 """
 import json
 import os
+import re
 import socket
 import subprocess
 import tempfile
@@ -98,6 +99,10 @@ def run_requests():
         proc.terminate()  # stop only the server this script started
         proc.wait(timeout=30)
     ask = [r for r in results if r["path"] == "/ask" and r["status"] == 200]
+    for r in results:  # data minimisation: nothing logged for /ask may carry customer fields
+        if r["path"] == "/ask":
+            logged = json.dumps([r["request"], r["response"]])
+            assert "customer_id" not in logged and "customer_age" not in logged, r["label"]
     assert "104" in ask[1]["response"]["answer"] and "ORD000266" in ask[1]["response"]["answer"], \
         "memory did not carry across requests"
     return results
@@ -168,8 +173,14 @@ def write_report(results, t):
         f"(about {per_one / per_batch:.0f} times less), because feature building and the model run once over all "
         "rows instead of once per request.",
     ]
+    kept = []  # sections written by src.privacy_check and src.monitor survive a re-run
+    if os.path.exists(REPORT_PATH):
+        old = open(REPORT_PATH, encoding="utf-8").read()
+        kept = re.findall(r"<!-- BEGIN (\w+) -->.*?<!-- END \1 -->", old, flags=re.S)
+        kept = [old[old.index(f"<!-- BEGIN {n} -->"):old.index(f"<!-- END {n} -->") + len(f"<!-- END {n} -->")]
+                for n in kept]
     with open(REPORT_PATH, "w", encoding="utf-8") as f:
-        f.write("\n".join(out) + "\n")
+        f.write("\n".join(out + [""] + kept).rstrip("\n") + "\n")
 
 
 def main():

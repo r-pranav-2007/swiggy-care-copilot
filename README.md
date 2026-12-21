@@ -31,6 +31,7 @@ Ordered commands:
     .venv\Scripts\python.exe -m src.agent
     .venv\Scripts\python.exe -m src.run_agent_eval
     .venv\Scripts\python.exe -m src.api_log
+    .venv\Scripts\python.exe -m src.privacy_check
     .venv\Scripts\python.exe -m src.build_readme
 
 generate_data writes data/raw/. src.data writes the raw audit (docs/data_audit.md). src.eda writes
@@ -49,11 +50,13 @@ src.llm writes prompts/system_prompt.md and runs the mock LLM self-tests; src.ra
 src.agent writes the rule table to docs/agent_report.md and runs the agent self-test (tools in src/tools.py, memory in src/memory.py).
 src.run_agent_eval runs the 12-turn scripted session and the eight scenarios and writes their tables to docs/agent_report.md.
 src.api_log starts the API, sends real requests, times single and batch prediction and writes docs/api_log.md and
-data/processed/risk_predictions.csv (port 8000 must be free). src.build_readme writes the sections below the
+data/processed/risk_predictions.csv (port 8000 must be free). src.privacy_check tests the data minimisation and session
+deletion rules over HTTP and writes the Privacy checks section of docs/api_log.md. src.build_readme writes the sections below the
 repository layout and versions from the reports, and checks the results table against them.
 Run src.data before src.features, because src.data rewrites the audit file first.
 
-To run the API by itself (localhost only), with endpoints GET /health, POST /predict-risk, /triage and /ask:
+To run the API by itself (localhost only), with endpoints GET /health, POST /predict-risk, /triage and /ask, and
+DELETE /session/{session_id} to erase one chat session's memory:
 
     .venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000
 
@@ -63,7 +66,8 @@ To run the API by itself (localhost only), with endpoints GET /health, POST /pre
     data/processed/   derived files
     notebooks/        optional exploration
     src/              generate_data, data, eda, features, segments, train, predict, text, rag, llm, tools, memory,
-                      agent, run_agent_eval, api_log, build_readme, report_utils
+                      agent, run_agent_eval, api_log, privacy_check,
+                      build_readme, report_utils
     models/           serialized models and model_registry.md
     prompts/          system_prompt.md
     docs/             data_audit, eda_findings, modelling_report, text_report, rag_report, agent_report, api_log
