@@ -1,88 +1,308 @@
 # Swiggy Care Copilot
 
+Refund-risk prediction, ticket triage, policy-grounded answers and a care agent for food delivery, in one Python
+repository.
+
+> Academic project. All data is fully synthetic. Everything runs locally and free of charge, with no API keys.
+
 ## Overview
-A single Python repository that predicts refund risk for food orders, triages care tickets,
-answers policy questions from a policy handbook with a deterministic mock LLM, and serves the
-system through a localhost API. All data is synthetic and produced by src/generate_data.py.
+
+Food delivery care teams have to spot orders that are likely to end in a refund, route incoming complaints and answer
+policy questions consistently. This project builds those pieces on synthetic orders, tickets and a policy handbook. A
+machine learning model scores the refund risk of each order, and a text classifier routes each ticket to a category. A
+care agent looks up orders, applies the delay compensation policy and answers policy questions with a deterministic
+mock LLM that cites its source. The whole system is served by a small API on localhost.
+
+### Key features
+
+- **Refund-risk model:** XGBoost with a decision threshold (0.2) chosen from the cost of each kind of error.
+- **Ticket classifier:** MiniLM sentence embeddings with a PyTorch network, test macro-F1 0.9778.
+- **Policy retrieval:** answers cite the policy they come from and are refused when no policy matches.
+- **Care agent:** calls tools step by step, with three kinds of memory (conversation buffer, key facts, vector recall).
+- **API service:** FastAPI with four endpoints.
+- **Drift monitor:** compares a new batch with the training baseline and says whether to retrain.
+
+## Architecture
+
+```text
+ data/raw/ (generator output, never edited)
+
+  orders.csv               tickets.csv                policies.md
+      |                        |                           |
+      v                        v                           v
+  Part A                   Part C                      Part D
+  cleaning, features       ticket classifier           retrieval + mock LLM
+      |                        |                           |
+      v                        |                           |
+  Part B                       |                           |
+  refund-risk model            |                           |
+      |                        |                           |
+      +------------------------+---------------------------+
+                               |
+                               v
+                         Part E care agent
+                         (tools + memory)
+                               |
+                               v
+                         Part F FastAPI service
+                         (localhost only)
+```
+
+The API also calls the Part B model and the Part C classifier directly, for risk prediction and ticket triage.
+
+| Part | Module(s) | Output | Used by |
+|:--|:--|:--|:--|
+| A: data and features | src/data.py, src/eda.py, src/features.py | cleaned and feature tables, data audit, EDA findings | Parts B, E and F |
+| B: modelling | src/segments.py, src/train.py, src/predict.py | customer segments, two risk models, decision threshold | Part E refund-risk tool, Part F prediction and monitor |
+| C: ticket text | src/text.py | TF-IDF and PyTorch ticket classifiers | Part E (records the category), Part F triage and monitor |
+| D: retrieval | src/rag.py, src/llm.py | policy stores, retrieval, prompt builder, mock LLM | Part E policy answers |
+| E: agent | src/agent.py, src/tools.py, src/memory.py, src/run_agent_eval.py | agent answers with traces, evaluation tables | Part F question endpoint |
+| F: service | app.py, src/api_log.py, src/privacy_check.py, src/monitor.py, src/build_readme.py | API, request log, privacy and monitoring checks, this README | care staff and API clients |
 
 ## Setup
-Python 3.11 on Windows. Run every command from the repository root.
 
-    py -3.11 -m venv .venv
-    .venv\Scripts\python.exe -m pip install -r requirements.txt
+You need Python 3.11. Run every command from the repository root.
 
-On Windows the torch package installed this way is the CPU build. On other systems install the CPU build of the
-pinned torch version first. The embedding model all-MiniLM-L6-v2 is downloaded once on first use and then cached.
-The only other download is the WordNet data used for one comparison table in Part C.
+Windows (PowerShell):
+
+```powershell
+py -3.11 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+macOS or Linux:
+
+```bash
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+- The first run downloads the embedding model all-MiniLM-L6-v2 once; later runs load it from the local cache.
+- The only other download is the WordNet data used for one comparison table in Part C.
+- On Windows the torch package installed this way is the CPU build. On other systems install the CPU build of the
+  pinned torch version first.
+- The project has been run and verified on Windows. src.api_log and src.privacy_check start the server with
+  .venv\Scripts\python.exe, so those two steps currently work on Windows only.
 
 ## How to reproduce
-Ordered commands:
 
-    .venv\Scripts\python.exe src/generate_data.py
-    .venv\Scripts\python.exe -m src.data
-    .venv\Scripts\python.exe -m src.eda
-    .venv\Scripts\python.exe -m src.features
-    .venv\Scripts\python.exe -m src.segments
-    .venv\Scripts\python.exe -m src.train
-    .venv\Scripts\python.exe -m src.predict
-    .venv\Scripts\python.exe -m src.text
-    .venv\Scripts\python.exe -m src.llm
-    .venv\Scripts\python.exe -m src.rag
-    .venv\Scripts\python.exe -m src.agent
-    .venv\Scripts\python.exe -m src.run_agent_eval
-    .venv\Scripts\python.exe -m src.api_log
-    .venv\Scripts\python.exe -m src.privacy_check
-    .venv\Scripts\python.exe -m src.monitor
-    .venv\Scripts\python.exe -m src.build_readme
+Run the commands in this order. On macOS or Linux, use .venv/bin/python instead.
 
-generate_data writes data/raw/. src.data writes the raw audit (docs/data_audit.md). src.eda writes
-docs/eda_findings.md. src.features writes the cleaned and feature tables in data/processed/,
-models/preprocess_stats.json and the Cleaning decisions section of docs/data_audit.md.
-src.segments writes the customer segments, data/processed/orders_model.csv, models/segmenter.pkl and the
-segments section of docs/modelling_report.md.
-src.train trains, tunes and evaluates the models and writes the remaining sections of docs/modelling_report.md,
-models/model_v1.pkl, model_v2.pkl, feature_columns.json and model_registry.md, and sets RISK_THRESHOLD in src/predict.py.
-The tuning searches are cached in models/rf_tuned.pkl, xgb_tuned.pkl and tuning_results.json; src.train loads them
-(about 40 s instead of about 3 min) and re-runs the searches only with: .venv\Scripts\python.exe -m src.train --retune
-src.predict prints the predict_one vs predict_batch consistency checks.
-src.text writes docs/text_report.md (Part C: cleaning, BoW and TF-IDF, class balance, both classifiers, comparison and error analysis),
-models/ticket_tfidf_v1.pkl, ticket_mlp_v1.pt, ticket_labels.json, ticket_classifier_choice.json and data/processed/ticket_split.csv, ticket_embeddings.npy.
-src.llm writes prompts/system_prompt.md and runs the mock LLM self-tests; src.rag writes docs/rag_report.md and the policy stores in data/processed/.
-src.agent writes the rule table to docs/agent_report.md and runs the agent self-test (tools in src/tools.py, memory in src/memory.py).
-src.run_agent_eval runs the 12-turn scripted session and the eight scenarios and writes their tables to docs/agent_report.md.
-src.api_log starts the API, sends real requests, times single and batch prediction and writes docs/api_log.md and
-data/processed/risk_predictions.csv (port 8000 must be free). src.privacy_check tests the data minimisation and session-clearing
-rules and writes the Privacy checks section of docs/api_log.md. src.monitor runs the drift monitor on the test split and on a simulated
-drift batch and writes the Monitoring section of docs/api_log.md. src.build_readme writes the sections below the
-repository layout and versions from the reports, and checks the results table against them.
-Run src.data before src.features, because src.data rewrites the audit file first.
+```powershell
+.venv\Scripts\python.exe src/generate_data.py    # data/raw/: orders, tickets and policies
+.venv\Scripts\python.exe -m src.data             # raw data audit in docs/data_audit.md
+.venv\Scripts\python.exe -m src.eda              # docs/eda_findings.md
+.venv\Scripts\python.exe -m src.features         # cleaned and feature tables, cleaning decisions
+.venv\Scripts\python.exe -m src.segments         # customer segments, model table, segmenter
+.venv\Scripts\python.exe -m src.train            # models, decision threshold, docs/modelling_report.md
+.venv\Scripts\python.exe -m src.predict          # checks that single and batch predictions agree
+.venv\Scripts\python.exe -m src.text             # ticket classifiers and docs/text_report.md
+.venv\Scripts\python.exe -m src.llm              # prompts/system_prompt.md and mock LLM self-tests
+.venv\Scripts\python.exe -m src.rag              # policy stores and docs/rag_report.md
+.venv\Scripts\python.exe -m src.agent            # agent rule table and self-test
+.venv\Scripts\python.exe -m src.run_agent_eval   # 12-turn session and eight scenarios in docs/agent_report.md
+.venv\Scripts\python.exe -m src.api_log          # docs/api_log.md and data/processed/risk_predictions.csv
+.venv\Scripts\python.exe -m src.privacy_check    # privacy checks section of docs/api_log.md
+.venv\Scripts\python.exe -m src.monitor          # monitoring section of docs/api_log.md
+.venv\Scripts\python.exe -m src.build_readme     # generated sections of this README, then checks them
+```
 
-To run the API by itself (localhost only), with endpoints GET /health, POST /predict-risk, /triage and /ask:
+- Run src.data before src.features, because src.data rewrites the audit file first.
+- src.segments also starts docs/modelling_report.md with the segments section; src.train writes the rest of it, the
+  model registry, and sets RISK_THRESHOLD in src/predict.py.
+- The tuning searches are cached in models/. src.train loads them (about 40 s instead of about 3 min); to run the
+  searches again, add the --retune option.
+- src.api_log and src.privacy_check start their own server, so port 8000 must be free.
 
-    .venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000
+## Running the API
+
+Start the server (localhost only):
+
+```powershell
+.venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000
+```
+
+| method | path | purpose |
+|:--|:--|:--|
+| GET | /health | service status, model version and risk threshold |
+| POST | /predict-risk | refund-risk probability for one cleaned order |
+| POST | /triage | category and confidence for a ticket text |
+| POST | /ask | agent answer with its trace and the tools called, within a chat session |
+
+While the server is running, interactive docs are at 127.0.0.1:8000/docs (that page loads its scripts from the
+internet). Invalid input is answered with status 422 and a list of the problems.
+
+The examples below are copied from docs/api_log.md.
+
+### POST /predict-risk
+
+Request:
+
+```json
+{
+  "order_id": "ORD000266",
+  "customer_id": "C0861",
+  "order_date": "08-05-2026",
+  "order_hour": 22,
+  "city": "Bengaluru",
+  "city_tier": "Metro",
+  "cuisine_category": "North Indian",
+  "membership_level": "Gold",
+  "payment_mode": "UPI",
+  "weather": "Clear",
+  "items_count": 2,
+  "order_value_inr": 406,
+  "delivery_distance_km": 2.5,
+  "promised_eta_min": 30,
+  "actual_delivery_min": 134,
+  "restaurant_rating": 3.7,
+  "customer_age": 35.0,
+  "customer_tenure_days": 899,
+  "orders_last_90d": 15,
+  "avg_order_value_inr": 338
+}
+```
+
+Response (status 200):
+
+```json
+{
+  "order_id": "ORD000266",
+  "risk_probability": 0.7632220387458801,
+  "risk_threshold": 0.2,
+  "is_high_risk": true,
+  "model_version": "v2"
+}
+```
+
+### POST /triage
+
+Request:
+
+```json
+{
+  "text": "my order has not arrived and it is late"
+}
+```
+
+Response (status 200):
+
+```json
+{
+  "category": "late_delivery",
+  "confidence": 0.9819997549057007
+}
+```
+
+### POST /ask
+
+This is a follow-up in a session whose first message was about order ORD000266. It gives no order ID, so the agent
+uses the one it remembers.
+
+Request:
+
+```json
+{
+  "message": "Will I get any compensation for it?",
+  "session_id": "demo-1"
+}
+```
+
+Response (status 200):
+
+```json
+{
+  "answer": "Order ORD000266 arrived 104 minutes after the promised time (promised 30, actual 134 min), so under policy P01 you get a 100 INR wallet credit, added automatically within 24 hours. [P01]",
+  "trace": [
+    {
+      "thought": "No ID in the message, but it is about lateness and the session remembers ORD000266; look it up.",
+      "action": "get_order_details",
+      "action_input": "ORD000266",
+      "observation": {
+        "order_id": "ORD000266",
+        "city": "Bengaluru",
+        "payment_mode": "UPI",
+        "promised_eta_min": 30,
+        "actual_delivery_min": 134,
+        "delay_min": 104,
+        "order_value_inr": 406,
+        "membership_level": "Gold"
+      }
+    },
+    {
+      "thought": "Apply policy P01 to the delay of this order, whatever the ticket category.",
+      "action": "check_delay_compensation",
+      "action_input": "ORD000266",
+      "observation": {
+        "order_id": "ORD000266",
+        "delay_min": 104,
+        "compensation_inr": 100,
+        "policy_id": "P01"
+      }
+    }
+  ],
+  "tools_called": [
+    "get_order_details",
+    "check_delay_compensation"
+  ]
+}
+```
 
 ## Repository layout
-    README.md, requirements.txt, app.py
-    data/raw/         generator output, never edited
-    data/processed/   derived files
-    notebooks/        optional exploration
-    src/              generate_data, data, eda, features, segments, train, predict, text, rag, llm, tools, memory,
-                      agent, run_agent_eval, api_log, privacy_check, monitor,
-                      build_readme, report_utils
-    models/           serialized models and model_registry.md
-    prompts/          system_prompt.md
-    docs/             data_audit, eda_findings, modelling_report, text_report, rag_report, agent_report, api_log
+
+```text
+.
+|-- README.md               this file
+|-- requirements.txt        pinned library versions
+|-- app.py                  FastAPI service
+|-- data/
+|   |-- raw/                generator output, never edited
+|   `-- processed/          cleaned tables, features, embeddings, policy stores, predictions
+|-- notebooks/              optional exploration (empty)
+|-- src/
+|   |-- __init__.py         makes src importable
+|   |-- generate_data.py    synthetic data generator
+|   |-- data.py             loading, audit and cleaning
+|   |-- eda.py              exploratory analysis
+|   |-- features.py         feature engineering
+|   |-- segments.py         K-Means customer segments
+|   |-- train.py            training, tuning, evaluation and fairness
+|   |-- predict.py          single and batch risk prediction
+|   |-- text.py             ticket cleaning and classifiers
+|   |-- rag.py              chunking, embeddings and retrieval
+|   |-- llm.py              prompt builder and mock LLM
+|   |-- tools.py            agent tools
+|   |-- memory.py           agent memory
+|   |-- agent.py            rule-based agent loop
+|   |-- run_agent_eval.py   scripted session and scenarios
+|   |-- api_log.py          request log and timing comparison
+|   |-- privacy_check.py    data minimisation checks
+|   |-- monitor.py          drift monitor
+|   |-- build_readme.py     generated README sections and their checks
+|   `-- report_utils.py     writes report sections
+|-- models/                 saved models, tuning cache, feature and label files, model_registry.md
+|-- prompts/
+|   `-- system_prompt.md    system prompt for the mock LLM
+`-- docs/                   reports (see Reports below)
+```
 
 ## Versions used
-- OS: Windows
-- Python 3.11.0
-- numpy 2.4.6
-- pandas 3.1.2
-- scikit-learn 1.9.1
-- xgboost 3.2.0
-- torch 2.16.0 (CPU build)
-- sentence-transformers 6.3.0
-- fastapi 0.168.3, uvicorn 0.58.0, pydantic 2.14.4, joblib 1.6.0, nltk 3.10.4
+
+| component | version |
+|:--|:--|
+| OS | Windows |
+| Python | 3.11.0 |
+| numpy | 2.4.6 |
+| pandas | 3.1.2 |
+| scikit-learn | 1.9.1 |
+| xgboost | 3.2.0 |
+| torch | 2.16.0 (CPU build) |
+| sentence-transformers | 6.3.0 |
+| fastapi | 0.168.3 |
+| uvicorn | 0.58.0 |
+| pydantic | 2.14.4 |
+| joblib | 1.6.0 |
+| nltk | 3.10.4 |
 
 <!-- BEGIN results -->
 ## Results summary
@@ -204,3 +424,29 @@ well. SHA-256 of data/raw/orders.csv (with line endings normalised to LF):
 | Human oversight for high-risk decisions | met      | README.md, Model card, Human oversight (policy P12). The code has no automatic refund rejection; a review queue is not built.                                                                                                                                                                                                                                                                                                                        |
 | Continuous monitoring                   | met      | src/monitor.py computes the signals and a retrain flag; docs/api_log.md, Monitoring: no trigger on the test split, delay triggers fire on the simulated drift batch. It is run by hand; no scheduler is set up.                                                                                                                                                                                                                                      |
 <!-- END checklist -->
+
+## Reports
+
+| file | contents |
+|:--|:--|
+| docs/data_audit.md | raw data shape, types, missing values, duplicates, numeric summary, cleaning decisions |
+| docs/eda_findings.md | summary statistics, outliers, correlations with refunds, refund rate by group |
+| docs/modelling_report.md | segments, split, baselines, ensembles, tuning, threshold, interpretation, fairness, versioning |
+| docs/text_report.md | text cleaning, Bag of Words and TF-IDF, class balance, two classifiers and their comparison |
+| docs/rag_report.md | chunking, embeddings, retrieval evaluation, mock LLM, hallucination check, RAG versus fine-tuning |
+| docs/agent_report.md | rule table, 12-turn session, scenario evaluation, single agent or several |
+| docs/api_log.md | request and response pairs, batch versus real-time, privacy checks, monitoring results |
+
+## Known limitations
+
+- The data is synthetic, so no result says anything about real customers.
+- Refund risk depends mostly on delay, which is known only after delivery.
+- The decision threshold was chosen on the test set.
+- The assistant is a deterministic mock LLM, not a language model, and retrieval can be confidently wrong.
+- The API has no authentication and is for localhost use only.
+
+See the Model card for the full list.
+
+## Author
+
+Pranav
