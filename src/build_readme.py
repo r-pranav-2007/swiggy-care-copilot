@@ -61,6 +61,7 @@ def read_reports():
 
 def baselines():
     """Training-time reference values for the monitoring signals, computed from the data and models."""
+    from src.monitor import baseline as monitor_baseline
     from src.text import classify_ticket, load_split
     from src.train import load_split as order_split
     tickets = pd.read_csv(os.path.join("data", "raw", "tickets.csv"))
@@ -70,7 +71,8 @@ def baselines():
     orders = pd.read_csv(os.path.join("data", "processed", "orders_clean.csv"))
     share = tickets["category"].value_counts(normalize=True) * 100
     raw = open(os.path.join("data", "raw", "orders.csv"), "rb").read().replace(b"\r\n", b"\n")
-    return {"refund_rate": orders["refund_requested"].mean() * 100, "delay_mean": X_tr["delay_min"].mean(),
+    m = monitor_baseline()
+    return {"refund_rate": m["refund_rate"], "risky_share": m["risky_share"], "delay_mean": X_tr["delay_min"].mean(),
             "delay_std": X_tr["delay_min"].std(), "share_lo": share.min(), "share_hi": share.max(),
             "conf_median": conf.median(), "n_test": int(test.sum()), "orders_sha": hashlib.sha256(raw).hexdigest()}
 
@@ -161,13 +163,16 @@ rejection. The model never rejects a refund by itself."""
 def monitoring_section(r, b):
     return f"""## Monitoring and retraining
 
-Any trigger below starts a review and retraining on fresh labelled data. This is a plan; no monitoring job is
-implemented in this repository.
+Any trigger below starts a review and retraining on fresh labelled data. src/monitor.py computes these signals for a
+batch of new orders and tickets and says whether retraining is recommended (`python -m src.monitor`; results in
+docs/api_log.md, Monitoring). It judges one batch as one window and no scheduler is set up, so the "weekly" and
+"2 weeks in a row" conditions depend on who runs it.
 
 | signal | reference value at training | trigger |
 |:--|:--|:--|
-| Weekly refund rate | {b['refund_rate']:.3f}% of all orders | outside 8% to 13% for 2 weeks in a row |
+| Weekly refund rate | {b['refund_rate']:.3f}% on the train part | outside 8% to 13% for 2 weeks in a row |
 | Delivery delay distribution | mean delay_min {b['delay_mean']:.2f} (std {b['delay_std']:.2f}) on the train part | weekly mean differs by more than 5 minutes, or PSI of delay_min above 0.2 |
+| Share of orders predicted risky | {b['risky_share']:.2f}% on the train part | moves by more than 5 percentage points |
 | Ticket category mix | {b['share_lo']:.2f}% to {b['share_hi']:.2f}% per category | any category share moves by more than 10 percentage points |
 | classify_ticket confidence | median {b['conf_median']:.4f} on the {b['n_test']} test tickets | weekly median below 0.8 |
 | Live precision at the threshold | {r['precision_at_cut']} on the test set at {r['threshold']} | falls below 0.25 |

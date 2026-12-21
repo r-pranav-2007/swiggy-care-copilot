@@ -407,3 +407,47 @@ Written by src/privacy_check.py, which starts the API on localhost, sends /ask a
 | clear_session empties key facts, buffer and vectors        | pass     | checked on the Memory object itself                                                                               |
 | no name, phone, email or address column in the raw data    | pass     | orders.csv and tickets.csv headers                                                                                |
 <!-- END privacy -->
+
+<!-- BEGIN monitoring -->
+## Monitoring
+
+Written by src/monitor.py (`python -m src.monitor`). Baselines come from the train part; the confidence baseline comes from the test tickets, so batch (a) matches it by construction. Each batch is judged as one window. The script computes the signals when it is run; no scheduler is set up.
+
+### (a) test split: 800 orders and 180 tickets
+
+| signal                                 | value   | baseline   | trigger rule                 | triggered   |
+|:---------------------------------------|:--------|:-----------|:-----------------------------|:------------|
+| refund rate (%)                        | 10.625  | 10.688     | outside 8 to 13              | no          |
+| mean delay_min                         | 14.86   | 14.30      | differs by more than 5 min   | no          |
+| PSI of delay_min                       | 0.0113  | 0.0000     | above 0.2                    | no          |
+| share predicted risky at 0.2 (%)       | 13.75   | 12.81      | moves by more than 5 points  | no          |
+| ticket share app_or_account (%)        | 17.78   | 16.67      | moves by more than 10 points | no          |
+| ticket share food_quality (%)          | 16.11   | 16.67      | moves by more than 10 points | no          |
+| ticket share late_delivery (%)         | 16.11   | 16.67      | moves by more than 10 points | no          |
+| ticket share payment_failure (%)       | 16.67   | 16.67      | moves by more than 10 points | no          |
+| ticket share refund_status (%)         | 16.11   | 16.67      | moves by more than 10 points | no          |
+| ticket share wrong_or_missing_item (%) | 17.22   | 16.67      | moves by more than 10 points | no          |
+| median classify_ticket confidence      | 0.9794  | 0.9794     | below 0.8                    | no          |
+| live precision at the threshold        | 0.3455  | n/a        | below 0.25                   | no          |
+
+Retrain recommended: no
+
+### (b) simulated drift: the same orders with actual_delivery_min + 15, no refund labels yet, and the same tickets
+
+| signal                                 | value   | baseline   | trigger rule                 | triggered   |
+|:---------------------------------------|:--------|:-----------|:-----------------------------|:------------|
+| refund rate (%)                        | n/a     | 10.688     | outside 8 to 13              | n/a         |
+| mean delay_min                         | 29.86   | 14.30      | differs by more than 5 min   | yes         |
+| PSI of delay_min                       | 3.2956  | 0.0000     | above 0.2                    | yes         |
+| share predicted risky at 0.2 (%)       | 44.88   | 12.81      | moves by more than 5 points  | yes         |
+| ticket share app_or_account (%)        | 17.78   | 16.67      | moves by more than 10 points | no          |
+| ticket share food_quality (%)          | 16.11   | 16.67      | moves by more than 10 points | no          |
+| ticket share late_delivery (%)         | 16.11   | 16.67      | moves by more than 10 points | no          |
+| ticket share payment_failure (%)       | 16.67   | 16.67      | moves by more than 10 points | no          |
+| ticket share refund_status (%)         | 16.11   | 16.67      | moves by more than 10 points | no          |
+| ticket share wrong_or_missing_item (%) | 17.22   | 16.67      | moves by more than 10 points | no          |
+| median classify_ticket confidence      | 0.9794  | 0.9794     | below 0.8                    | no          |
+| live precision at the threshold        | n/a     | n/a        | below 0.25                   | n/a         |
+
+Retrain recommended: yes
+<!-- END monitoring -->

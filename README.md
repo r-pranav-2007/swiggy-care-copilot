@@ -32,6 +32,7 @@ Ordered commands:
     .venv\Scripts\python.exe -m src.run_agent_eval
     .venv\Scripts\python.exe -m src.api_log
     .venv\Scripts\python.exe -m src.privacy_check
+    .venv\Scripts\python.exe -m src.monitor
     .venv\Scripts\python.exe -m src.build_readme
 
 generate_data writes data/raw/. src.data writes the raw audit (docs/data_audit.md). src.eda writes
@@ -51,7 +52,8 @@ src.agent writes the rule table to docs/agent_report.md and runs the agent self-
 src.run_agent_eval runs the 12-turn scripted session and the eight scenarios and writes their tables to docs/agent_report.md.
 src.api_log starts the API, sends real requests, times single and batch prediction and writes docs/api_log.md and
 data/processed/risk_predictions.csv (port 8000 must be free). src.privacy_check tests the data minimisation and session
-deletion rules over HTTP and writes the Privacy checks section of docs/api_log.md. src.build_readme writes the sections below the
+deletion rules over HTTP and writes the Privacy checks section of docs/api_log.md. src.monitor runs the drift monitor on the test split and on a simulated
+drift batch and writes the Monitoring section of docs/api_log.md. src.build_readme writes the sections below the
 repository layout and versions from the reports, and checks the results table against them.
 Run src.data before src.features, because src.data rewrites the audit file first.
 
@@ -66,7 +68,7 @@ DELETE /session/{session_id} to erase one chat session's memory:
     data/processed/   derived files
     notebooks/        optional exploration
     src/              generate_data, data, eda, features, segments, train, predict, text, rag, llm, tools, memory,
-                      agent, run_agent_eval, api_log, privacy_check,
+                      agent, run_agent_eval, api_log, privacy_check, monitor,
                       build_readme, report_utils
     models/           serialized models and model_registry.md
     prompts/          system_prompt.md
@@ -151,13 +153,16 @@ rejection. The model never rejects a refund by itself.
 <!-- BEGIN monitoring -->
 ## Monitoring and retraining
 
-Any trigger below starts a review and retraining on fresh labelled data. This is a plan; no monitoring job is
-implemented in this repository.
+Any trigger below starts a review and retraining on fresh labelled data. src/monitor.py computes these signals for a
+batch of new orders and tickets and says whether retraining is recommended (`python -m src.monitor`; results in
+docs/api_log.md, Monitoring). It judges one batch as one window and no scheduler is set up, so the "weekly" and
+"2 weeks in a row" conditions depend on who runs it.
 
 | signal | reference value at training | trigger |
 |:--|:--|:--|
-| Weekly refund rate | 10.675% of all orders | outside 8% to 13% for 2 weeks in a row |
+| Weekly refund rate | 10.688% on the train part | outside 8% to 13% for 2 weeks in a row |
 | Delivery delay distribution | mean delay_min 14.30 (std 15.63) on the train part | weekly mean differs by more than 5 minutes, or PSI of delay_min above 0.2 |
+| Share of orders predicted risky | 12.81% on the train part | moves by more than 5 percentage points |
 | Ticket category mix | 16.67% to 16.67% per category | any category share moves by more than 10 percentage points |
 | classify_ticket confidence | median 0.9794 on the 180 test tickets | weekly median below 0.8 |
 | Live precision at the threshold | 0.3455 on the test set at 0.2 | falls below 0.25 |
