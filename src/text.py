@@ -78,7 +78,7 @@ def pick_examples(tickets):
         i = hit.index[0]
         used.add(i)
         t = tickets.loc[i]
-        rows.append({"feature": label, "ticket_id": t["ticket_id"], "original": t["ticket_text"],
+        rows.append({"feature": label, "ticket_id": t["ticket_id"], "original": t["ticket_text"].replace("://", "[:]//"),  # no live links
                      "clean_text": " ".join(clean_text(t["ticket_text"])),
                      "preprocess (stop words removed + stemmed)": " ".join(preprocess(t["ticket_text"]))})
     return pd.DataFrame(rows)
@@ -117,6 +117,8 @@ def cleaning_section(tickets):
         f"Check: all {n_checked} tickets were cleaned and preprocessed; no token contains a digit, punctuation, "
         "\"http\", \"www\", \"@\", \"#\" or \"ord\" followed by digits.\n",
         "### Five tickets before and after cleaning\n",
+        "In the original column a web address is written with [:] so that the report holds no live link; the "
+        "cleaning runs on the unchanged ticket text.\n",
         ex.to_markdown(index=False, disable_numparse=True) + "\n",
         "### Stemming versus lemmatization (three words from this corpus)\n",
         "The three most frequent corpus words (after stop-word removal) where Porter stemming and WordNet "

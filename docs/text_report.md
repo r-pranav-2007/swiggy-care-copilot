@@ -9,9 +9,11 @@ Check: all 900 tickets were cleaned and preprocessed; no token contains a digit,
 
 ### Five tickets before and after cleaning
 
+In the original column a web address is written with [:] so that the report holds no live link; the cleaning runs on the unchanged ticket text.
+
 | feature             | ticket_id   | original                                                                                                           | clean_text                                                                                      | preprocess (stop words removed + stemmed)          |
 |:--------------------|:------------|:-------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------|:---------------------------------------------------|
-| web address         | T0261       | incomplete order delivered, the raita is absent https://help.example.com/t/6474                                    | incomplete order delivered the raita is absent                                                  | incomplet order deliv raita absent                 |
+| web address         | T0261       | incomplete order delivered, the raita is absent https[:]//help.example.com/t/6474                                  | incomplete order delivered the raita is absent                                                  | incomplet order deliv raita absent                 |
 | mention and hashtag | T0814       | kyc verification is stuck and I cannot continue @support #worstservice                                             | kyc verification is stuck and i cannot continue                                                 | kyc verif stuck continu                            |
 | order reference     | T0542       | how many more days will the refund take to reflect, also why is my dinner so delayed, please help order #ORD003456 | how many more days will the refund take to reflect also why is my dinner so delayed please help | day refund reflect dinner delay help               |
 | ALL CAPS            | T0161       | GOT PANEER INSTEAD OF CHICKEN, WRONG ITEM DELIVERED, THIS IS URGENT                                                | got paneer instead of chicken wrong item delivered this is urgent                               | got paneer instead chicken wrong item deliv urgent |
