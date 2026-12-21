@@ -1,6 +1,7 @@
 """Swiggy Care Copilot API (Part F). Localhost only.
 
-Start: .venv\\Scripts\\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000
+Start (Windows):        .venv\\Scripts\\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000
+Start (macOS or Linux): .venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000
 """
 import math
 import re

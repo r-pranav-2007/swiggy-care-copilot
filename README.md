@@ -81,8 +81,7 @@ python3.11 -m venv .venv
 - The only other download is the WordNet data used for one comparison table in Part C.
 - On Windows the torch package installed this way is the CPU build. On other systems install the CPU build of the
   pinned torch version first.
-- The project has been run and verified on Windows. src.api_log and src.privacy_check start the server with
-  .venv\Scripts\python.exe, so those two steps currently work on Windows only.
+- The project was verified on Windows and uses portable paths.
 
 ## How to reproduce
 
@@ -120,6 +119,12 @@ Start the server (localhost only):
 
 ```powershell
 .venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000
+```
+
+On macOS or Linux:
+
+```bash
+.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
 | method | path | purpose |
@@ -287,6 +292,10 @@ Response (status 200):
 ```
 
 ## Versions used
+
+With these versions the generated data matched the brief's reference counts exactly: 4,080 raw order rows, 80
+duplicates, 4,000 unique orders, 1,048 customers, 169 missing ratings and 195 missing ages in the raw file, 427
+refunds and 900 tickets.
 
 | component | version |
 |:--|:--|

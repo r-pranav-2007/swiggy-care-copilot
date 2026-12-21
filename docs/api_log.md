@@ -1,9 +1,17 @@
 # API Log
 
-All requests below were sent over HTTP to a server started by src/api_log.py with exactly this command (run from the repository root; localhost only):
+All requests below were sent over HTTP to a server started by src/api_log.py with this command (run from the repository root; localhost only).
+
+Windows:
 
 ```
 .venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000
+```
+
+macOS or Linux:
+
+```
+.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
 Models are loaded at start-up, before the first request. Times are measured by the client and include the HTTP round trip.
@@ -12,22 +20,22 @@ Models are loaded at start-up, before the first request. Times are measured by t
 
 | endpoint           | case                                              | status   | time (ms)   |
 |:-------------------|:--------------------------------------------------|:---------|:------------|
-| GET /health        | service status                                    | 200      | 3.9         |
-| POST /predict-risk | valid: a very late order (ORD000266)              | 200      | 72.7        |
-| POST /predict-risk | valid: a slightly late order (ORD000001)          | 200      | 36.0        |
-| POST /predict-risk | invalid: items_count 0                            | 422      | 2.7         |
-| POST /triage       | valid: late delivery                              | 200      | 23.4        |
-| POST /triage       | valid: payment problem                            | 200      | 21.5        |
-| POST /triage       | invalid: empty text                               | 422      | 2.7         |
-| POST /ask          | valid: first message of session demo-1            | 200      | 187.1       |
-| POST /ask          | valid: follow-up in the same session, no order ID | 200      | 66.0        |
-| POST /ask          | invalid: session_id missing                       | 422      | 2.6         |
+| GET /health        | service status                                    | 200      | 6.0         |
+| POST /predict-risk | valid: a very late order (ORD000266)              | 200      | 45.5        |
+| POST /predict-risk | valid: a slightly late order (ORD000001)          | 200      | 30.0        |
+| POST /predict-risk | invalid: items_count 0                            | 422      | 10.3        |
+| POST /triage       | valid: late delivery                              | 200      | 19.9        |
+| POST /triage       | valid: payment problem                            | 200      | 17.6        |
+| POST /triage       | invalid: empty text                               | 422      | 2.0         |
+| POST /ask          | valid: first message of session demo-1            | 200      | 112.5       |
+| POST /ask          | valid: follow-up in the same session, no order ID | 200      | 43.8        |
+| POST /ask          | invalid: session_id missing                       | 422      | 4.3         |
 
 ## Request and response pairs
 
 ### 1. GET /health - service status
 
-Response (status 200, 3.9 ms):
+Response (status 200, 6.0 ms):
 
 ```json
 {
@@ -66,7 +74,7 @@ Request:
 }
 ```
 
-Response (status 200, 72.7 ms):
+Response (status 200, 45.5 ms):
 
 ```json
 {
@@ -107,7 +115,7 @@ Request:
 }
 ```
 
-Response (status 200, 36.0 ms):
+Response (status 200, 30.0 ms):
 
 ```json
 {
@@ -148,7 +156,7 @@ Request:
 }
 ```
 
-Response (status 422, 2.7 ms):
+Response (status 422, 10.3 ms):
 
 ```json
 {
@@ -176,7 +184,7 @@ Request:
 }
 ```
 
-Response (status 200, 23.4 ms):
+Response (status 200, 19.9 ms):
 
 ```json
 {
@@ -195,7 +203,7 @@ Request:
 }
 ```
 
-Response (status 200, 21.5 ms):
+Response (status 200, 17.6 ms):
 
 ```json
 {
@@ -214,7 +222,7 @@ Request:
 }
 ```
 
-Response (status 422, 2.7 ms):
+Response (status 422, 2.0 ms):
 
 ```json
 {
@@ -243,7 +251,7 @@ Request:
 }
 ```
 
-Response (status 200, 187.1 ms):
+Response (status 200, 112.5 ms):
 
 ```json
 {
@@ -306,7 +314,7 @@ Request:
 }
 ```
 
-Response (status 200, 66.0 ms):
+Response (status 200, 43.8 ms):
 
 ```json
 {
@@ -356,7 +364,7 @@ Request:
 }
 ```
 
-Response (status 422, 2.6 ms):
+Response (status 422, 4.3 ms):
 
 ```json
 {
@@ -378,8 +386,8 @@ Response (status 422, 2.6 ms):
 
 | mode                                          | orders per call   | total time (ms)    | time per order (ms)   |
 |:----------------------------------------------|:------------------|:-------------------|:----------------------|
-| real-time: predict_one (average of 100 calls) | 1                 | 3124.3 (100 calls) | 31.243                |
-| batch: predict_batch (one call)               | 4000              | 89.9               | 0.0225                |
+| real-time: predict_one (average of 100 calls) | 1                 | 2517.0 (100 calls) | 25.170                |
+| batch: predict_batch (one call)               | 4000              | 67.0               | 0.0167                |
 
 Timed in-process after the model was loaded; the batch time includes reading the input CSV and writing data/processed/risk_predictions.csv (520 of 4000 orders flagged risky).
 
@@ -389,7 +397,7 @@ Agreement check on 20 orders: largest difference between the in-memory predict_b
 
 - Batch: the nightly list of high-risk orders to check proactively and to queue for human review (P12); nobody is waiting, so throughput matters.
 - Real-time: the live chat agent and a single order lookup (/ask, /predict-risk); a customer or care executive is waiting, so the latency of one answer matters.
-- Why: here the batch call costs 0.0225 ms per order against 31.243 ms one at a time (about 1390 times less), because feature building and the model run once over all rows instead of once per request.
+- Why: here the batch call costs 0.0167 ms per order against 25.170 ms one at a time (about 1504 times less), because feature building and the model run once over all rows instead of once per request.
 
 <!-- BEGIN privacy -->
 ## Privacy checks
@@ -407,7 +415,6 @@ Written by src/privacy_check.py, which starts the API on localhost, sends /ask r
 | clear_session reports an unknown session                   | pass     | returns False                                                                                                     |
 | no name, phone, email or address column in the raw data    | pass     | orders.csv and tickets.csv headers                                                                                |
 <!-- END privacy -->
-
 <!-- BEGIN monitoring -->
 ## Monitoring
 

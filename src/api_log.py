@@ -7,6 +7,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -19,7 +20,8 @@ REPORT_PATH = os.path.join("docs", "api_log.md")
 ORDERS_PATH = os.path.join("data", "processed", "orders_clean.csv")
 PREDICTIONS_PATH = os.path.join("data", "processed", "risk_predictions.csv")
 HOST, PORT = "127.0.0.1", 8000
-START_COMMAND = r".venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000"
+START_COMMAND = r".venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000"  # Windows
+START_COMMAND_POSIX = ".venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000"  # macOS or Linux
 
 
 def call(method, path, payload=None):
@@ -48,9 +50,8 @@ def order_payload(order_id):
 def start_server():
     with socket.socket() as s:
         assert s.connect_ex((HOST, PORT)) != 0, f"port {PORT} is already in use; stop that process first"
-    python = os.path.abspath(os.path.join(".venv", "Scripts", "python.exe"))
     log = tempfile.TemporaryFile()
-    proc = subprocess.Popen([python, "-m", "uvicorn", "app:app", "--host", HOST, "--port", str(PORT)],
+    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app", "--host", HOST, "--port", str(PORT)],
                             stdout=log, stderr=subprocess.STDOUT)
     deadline = time.time() + 180
     while time.time() < deadline:
@@ -135,8 +136,9 @@ def batch_vs_realtime():
 
 def write_report(results, t):
     out = ["# API Log\n", "All requests below were sent over HTTP to a server started by src/api_log.py with "
-           "exactly this command (run from the repository root; localhost only):\n",
-           "```\n" + START_COMMAND + "\n```\n",
+           "this command (run from the repository root; localhost only).\n",
+           "Windows:\n", "```\n" + START_COMMAND + "\n```\n",
+           "macOS or Linux:\n", "```\n" + START_COMMAND_POSIX + "\n```\n",
            "Models are loaded at start-up, before the first request. Times are measured by the client and include "
            "the HTTP round trip.\n",
            "## Summary\n",
