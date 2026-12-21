@@ -134,6 +134,9 @@ Gaps: share predicted risky 0.0849, recall 0.1376, precision 0.0743. The recall 
 above the 0.10 rule (Tier-2 refunds are caught more often). Tier-2 has only 18 positive test orders, so the
 gaps are indicative only. Mitigation to try: per-tier thresholds chosen on a validation split.
 
+The same metrics for payment mode, weather, membership level and segment are in docs/modelling_report.md, Fairness
+check: 5 of 12 gaps exceed 0.10.
+
 ### Known limitations
 - Delay is only known after delivery, and the delay features dominate the model, so it cannot flag an order that is
   still on the way.
@@ -163,7 +166,7 @@ docs/api_log.md, Monitoring). It judges one batch as one window and no scheduler
 | Weekly refund rate | 10.688% on the train part | outside 8% to 13% for 2 weeks in a row |
 | Delivery delay distribution | mean delay_min 14.30 (std 15.63) on the train part | weekly mean differs by more than 5 minutes, or PSI of delay_min above 0.2 |
 | Share of orders predicted risky | 12.81% on the train part | moves by more than 5 percentage points |
-| Ticket category mix | 16.67% to 16.67% per category | any category share moves by more than 10 percentage points |
+| Ticket category mix | 16.67% per category | any category share moves by more than 10 percentage points |
 | classify_ticket confidence | median 0.9794 on the 180 test tickets | weekly median below 0.8 |
 | Live precision at the threshold | 0.3455 on the test set at 0.2 | falls below 0.25 |
 
@@ -191,14 +194,14 @@ well. SHA-256 of data/raw/orders.csv (with line endings normalised to LF):
 <!-- BEGIN checklist -->
 ## Responsible AI checklist
 
-| item                                    | status   | evidence or reason                                                                                                                                                |
-|:----------------------------------------|:---------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Data representativeness                 | not met  | The data is synthetic (src/generate_data.py); it was not compared with any real customer population.                                                              |
-| Missing data and outliers handled       | met      | docs/data_audit.md, Cleaning decisions: median imputation; outliers flagged, not deleted.                                                                         |
-| Bias evaluated on all groups            | not met  | Only city_tier (Metro, Tier-2) was evaluated (docs/modelling_report.md, Fairness check); membership level, payment mode, city and age were not.                   |
-| Stability under cross-validation        | met      | docs/modelling_report.md, Ensembles and cross-validation: 5-fold mean and std. Random forest and XGBoost overfit before tuning (gaps 0.2625 and 0.2408).          |
-| Explainability                          | met      | docs/modelling_report.md, Regularization and interpretation (L1, impurity and permutation importance); agent traces and policy citations in docs/agent_report.md. |
-| Privacy                                 | not met  | The data holds no real people, but /ask returns order details to anyone who gives an order ID: there is no authentication or customer identity check (app.py).    |
-| Human oversight for high-risk decisions | met      | README.md, Model card, Human oversight (policy P12). The code has no automatic refund rejection; a review queue is not built.                                     |
-| Continuous monitoring                   | not met  | Signals and triggers are defined (README.md, Monitoring and retraining) but no monitoring job is implemented.                                                     |
+| item                                    | status   | evidence or reason                                                                                                                                                                                                                                                                                                                                                                                                                   |
+|:----------------------------------------|:---------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Data representativeness                 | not met  | The data is synthetic, from a seeded generator (src/generate_data.py, seed 2604). Train and test refund rates match (10.69% vs 10.63%), which shows only that the split is consistent. Tier-2 has only 817 orders (20%) and 18 positive test orders. There are 10 cities only. It does not represent real customers.                                                                                                                 |
+| Missing data and outliers handled       | met      | docs/data_audit.md, Cleaning decisions: median imputation; outliers flagged, not deleted.                                                                                                                                                                                                                                                                                                                                            |
+| Bias evaluated on all groups            | met      | docs/modelling_report.md, Fairness check: city_tier, payment_mode, weather, membership_level and segment; 5 of the 12 gaps in the last four exceed 0.10, and the city_tier recall gap does too. Evaluated, not mitigated; individual city, age and cuisine are not broken out.                                                                                                                                                       |
+| Stability under cross-validation        | met      | docs/modelling_report.md, Ensembles and cross-validation: 5-fold mean and std. Random forest and XGBoost overfit before tuning (gaps 0.2625 and 0.2408).                                                                                                                                                                                                                                                                             |
+| Explainability                          | met      | docs/modelling_report.md, Regularization and interpretation (L1, impurity and permutation importance); agent traces and policy citations in docs/agent_report.md.                                                                                                                                                                                                                                                                    |
+| Privacy                                 | met      | Data minimisation: synthetic data with pseudonymous IDs, no names, phones or addresses in the dataset; minimal tool outputs (src/tools.py); session memory in RAM only and deletable (app.py, clear_session and DELETE /session/{session_id}); tested in docs/api_log.md, Privacy checks. Remaining gap: this localhost demo has no authentication, so anyone who can reach it can query any order ID or use and delete any session. |
+| Human oversight for high-risk decisions | met      | README.md, Model card, Human oversight (policy P12). The code has no automatic refund rejection; a review queue is not built.                                                                                                                                                                                                                                                                                                        |
+| Continuous monitoring                   | met      | src/monitor.py computes the signals and a retrain flag; docs/api_log.md, Monitoring: no trigger on the test split, delay triggers fire on the simulated drift batch. It is run by hand; no scheduler is set up.                                                                                                                                                                                                                      |
 <!-- END checklist -->

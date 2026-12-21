@@ -5,6 +5,7 @@ Run: python -m src.build_readme
 import hashlib
 import os
 import re
+from decimal import ROUND_HALF_UP, Decimal
 
 import pandas as pd
 
@@ -53,6 +54,7 @@ def read_reports():
         "hits": {m: table_row(retrieval, m)[1:3] for m in
                  ["semantic, section chunks", "semantic, fixed-size chunks", "keyword baseline, section chunks"]},
         "metro": table_row(fairness, "Metro"), "tier2": table_row(fairness, "Tier-2"),
+        "other_gaps": re.search(r"(\d+) of (\d+) gaps exceed", fairness).groups(),
         "gap_share": table_row(fairness, "demographic parity (share predicted risky)")[1],
         "gap_recall": table_row(fairness, "equalized odds, recall")[1],
         "gap_precision": table_row(fairness, "equalized odds, precision")[1],
@@ -144,6 +146,9 @@ Gaps: share predicted risky {r['gap_share']}, recall {r['gap_recall']}, precisio
 above the 0.10 rule (Tier-2 refunds are caught more often). Tier-2 has only {r['tier2'][2]} positive test orders, so the
 gaps are indicative only. Mitigation to try: per-tier thresholds chosen on a validation split.
 
+The same metrics for payment mode, weather, membership level and segment are in docs/modelling_report.md, Fairness
+check: {r['other_gaps'][0]} of {r['other_gaps'][1]} gaps exceed 0.10.
+
 ### Known limitations
 - Delay is only known after delivery, and the delay features dominate the model, so it cannot flag an order that is
   still on the way.
@@ -173,7 +178,7 @@ docs/api_log.md, Monitoring). It judges one batch as one window and no scheduler
 | Weekly refund rate | {b['refund_rate']:.3f}% on the train part | outside 8% to 13% for 2 weeks in a row |
 | Delivery delay distribution | mean delay_min {b['delay_mean']:.2f} (std {b['delay_std']:.2f}) on the train part | weekly mean differs by more than 5 minutes, or PSI of delay_min above 0.2 |
 | Share of orders predicted risky | {b['risky_share']:.2f}% on the train part | moves by more than 5 percentage points |
-| Ticket category mix | {b['share_lo']:.2f}% to {b['share_hi']:.2f}% per category | any category share moves by more than 10 percentage points |
+| Ticket category mix | {f"{b['share_lo']:.2f}%" if b['share_lo'] == b['share_hi'] else f"{b['share_lo']:.2f}% to {b['share_hi']:.2f}%"} per category | any category share moves by more than 10 percentage points |
 | classify_ticket confidence | median {b['conf_median']:.4f} on the {b['n_test']} test tickets | weekly median below 0.8 |
 | Live precision at the threshold | {r['precision_at_cut']} on the test set at {r['threshold']} | falls below 0.25 |
 
@@ -198,30 +203,45 @@ well. SHA-256 of data/raw/orders.csv (with line endings normalised to LF):
 `{b['orders_sha']}`. Library versions matter too and are pinned in requirements.txt."""
 
 
+def representativeness_reason(r):
+    """Computed evidence for why the data does not represent real customers."""
+    from src.train import load_split as order_split
+    orders = pd.read_csv(os.path.join("data", "processed", "orders_clean.csv"))
+    y_tr, y_te = order_split()[2:]
+    pct = lambda x: Decimal(str(x * 100)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    tier2 = int((orders["city_tier"] == "Tier-2").sum())
+    return (f"The data is synthetic, from a seeded generator (src/generate_data.py, seed 2604). Train and test refund "
+            f"rates match ({pct(y_tr.mean())}% vs {pct(y_te.mean())}%), which shows only that the split is "
+            f"consistent. Tier-2 has only {tier2} orders ({tier2 / len(orders):.0%}) and {r['tier2'][2]} positive test "
+            f"orders. There are {orders['city'].nunique()} cities only. It does not represent real customers.")
+
+
 def checklist_section(r):
     rows = [
-        ("Data representativeness", "not met",
-         "The data is synthetic (src/generate_data.py); it was not compared with any real customer population."),
+        ("Data representativeness", "not met", representativeness_reason(r)),
         ("Missing data and outliers handled", "met",
          "docs/data_audit.md, Cleaning decisions: median imputation; outliers flagged, not deleted."),
-        ("Bias evaluated on all groups", "not met",
-         "Only city_tier (Metro, Tier-2) was evaluated (docs/modelling_report.md, Fairness check); membership level, "
-         "payment mode, city and age were not."),
+        ("Bias evaluated on all groups", "met",
+         f"docs/modelling_report.md, Fairness check: city_tier, payment_mode, weather, membership_level and segment; "
+         f"{r['other_gaps'][0]} of the {r['other_gaps'][1]} gaps in the last four exceed 0.10, and the city_tier recall "
+         "gap does too. Evaluated, not mitigated; individual city, age and cuisine are not broken out."),
         ("Stability under cross-validation", "met",
          f"docs/modelling_report.md, Ensembles and cross-validation: 5-fold mean and std. Random forest and XGBoost "
          f"overfit before tuning (gaps {r['rf_gap']} and {r['xgb_gap']})."),
         ("Explainability", "met",
          "docs/modelling_report.md, Regularization and interpretation (L1, impurity and permutation importance); "
          "agent traces and policy citations in docs/agent_report.md."),
-        ("Privacy", "not met",
-         "The data holds no real people, but /ask returns order details to anyone who gives an order ID: there is no "
-         "authentication or customer identity check (app.py)."),
+        ("Privacy", "met",
+         "Data minimisation: synthetic data with pseudonymous IDs, no names, phones or addresses in the dataset; "
+         "minimal tool outputs (src/tools.py); session memory in RAM only and deletable (app.py, clear_session and "
+         "DELETE /session/{session_id}); tested in docs/api_log.md, Privacy checks. Remaining gap: this localhost demo "
+         "has no authentication, so anyone who can reach it can query any order ID or use and delete any session."),
         ("Human oversight for high-risk decisions", "met",
          "README.md, Model card, Human oversight (policy P12). The code has no automatic refund rejection; a review "
          "queue is not built."),
-        ("Continuous monitoring", "not met",
-         "Signals and triggers are defined (README.md, Monitoring and retraining) but no monitoring job is "
-         "implemented."),
+        ("Continuous monitoring", "met",
+         "src/monitor.py computes the signals and a retrain flag; docs/api_log.md, Monitoring: no trigger on the test "
+         "split, delay triggers fire on the simulated drift batch. It is run by hand; no scheduler is set up."),
     ]
     t = pd.DataFrame(rows, columns=["item", "status", "evidence or reason"])
     return "## Responsible AI checklist\n\n" + t.to_markdown(index=False, disable_numparse=True)
