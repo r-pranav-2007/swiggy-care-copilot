@@ -233,9 +233,10 @@ def checklist_section(r):
          "agent traces and policy citations in docs/agent_report.md."),
         ("Privacy", "met",
          "Data minimisation: synthetic data with pseudonymous IDs, no names, phones or addresses in the dataset; "
-         "minimal tool outputs (src/tools.py); session memory in RAM only and deletable (app.py, clear_session and "
-         "DELETE /session/{session_id}); tested in docs/api_log.md, Privacy checks. Remaining gap: this localhost demo "
-         "has no authentication, so anyone who can reach it can query any order ID or use and delete any session."),
+         "minimal tool outputs (src/tools.py); session memory in RAM only and erasable with the clear_session helper "
+         "(app.py); tested in docs/api_log.md, Privacy checks. Remaining gaps: this localhost demo has no "
+         "authentication, so anyone who can reach it can query any order ID or use any session, and no endpoint lets "
+         "a user erase a session."),
         ("Human oversight for high-risk decisions", "met",
          "README.md, Model card, Human oversight (policy P12). The code has no automatic refund rejection; a review "
          "queue is not built."),

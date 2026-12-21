@@ -394,17 +394,17 @@ Agreement check on 20 orders: largest difference between the in-memory predict_b
 <!-- BEGIN privacy -->
 ## Privacy checks
 
-Written by src/privacy_check.py, which starts the API on localhost, sends /ask and DELETE /session requests and asserts each row. Not covered: the API has no authentication.
+Written by src/privacy_check.py, which starts the API on localhost, sends /ask requests, then calls clear_session directly, and asserts each row. Not covered: the API has no authentication.
 
 | check                                                      | result   | detail                                                                                                            |
 |:-----------------------------------------------------------|:---------|:------------------------------------------------------------------------------------------------------------------|
 | no customer_id or customer_age in /ask responses or traces | pass     | 9 messages, 12 trace steps                                                                                        |
 | get_order_details returns only the fields the agent needs  | pass     | actual_delivery_min, city, delay_min, membership_level, order_id, order_value_inr, payment_mode, promised_eta_min |
-| DELETE /session/{session_id} removes an existing session   | pass     | status 200                                                                                                        |
-| the same session_id remembers nothing after deletion       | pass     | name and order ID are gone                                                                                        |
-| DELETE for an unknown session is refused                   | pass     | status 404                                                                                                        |
-| session memory is not written to disk                      | pass     | no file in the repository was created or modified while 12 messages were handled                                  |
+| session memory is not written to disk                      | pass     | no file in the repository was created or modified while 9 messages were handled                                   |
+| the API exposes only the four endpoints                    | pass     | GET /health, POST /ask, POST /predict-risk, POST /triage                                                          |
 | clear_session empties key facts, buffer and vectors        | pass     | checked on the Memory object itself                                                                               |
+| the same session_id remembers nothing after clear_session  | pass     | name and order ID are gone                                                                                        |
+| clear_session reports an unknown session                   | pass     | returns False                                                                                                     |
 | no name, phone, email or address column in the raw data    | pass     | orders.csv and tickets.csv headers                                                                                |
 <!-- END privacy -->
 

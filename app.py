@@ -149,10 +149,3 @@ def ask(body: AskInput):
             session = _sessions[body.session_id] = Memory()
         result = run_agent(body.message, session)
     return {"answer": result["answer"], "trace": result["trace"], "tools_called": result["tools_called"]}
-
-
-@app.delete("/session/{session_id}")
-def delete_session(session_id: str):
-    if not clear_session(session_id):
-        return JSONResponse(status_code=404, content={"error": "unknown session", "session_id": session_id})
-    return {"session_id": session_id, "deleted": True}

@@ -9,7 +9,6 @@ import re
 import pandas as pd
 
 from src.api_log import REPORT_PATH, call, start_server
-from src.memory import Memory
 from src.report_utils import write_section
 
 FORBIDDEN_KEYS = ["customer_id", "customer_age"]
@@ -72,20 +71,6 @@ def run_tests():
         assert not set(keys) & {"customer_id", "customer_age", "customer_tenure_days"}
         passed("get_order_details returns only the fields the agent needs", ", ".join(keys))
 
-        assert "Zubin" in _ask("What is my name?")["answer"]
-        status, body, _ = call("DELETE", f"/session/{SESSION}")
-        assert status == 200 and body == {"session_id": SESSION, "deleted": True}, (status, body)
-        passed("DELETE /session/{session_id} removes an existing session", f"status {status}")
-
-        answer = _ask("What is my name?")["answer"]
-        assert "Zubin" not in answer and "do not know your name" in answer, answer
-        assert "ORD000266" not in _ask("Which order did I mention?")["answer"]
-        passed("the same session_id remembers nothing after deletion", "name and order ID are gone")
-
-        call("DELETE", f"/session/{SESSION}")
-        status, _, _ = call("DELETE", "/session/never-used")
-        assert status == 404, status
-        passed("DELETE for an unknown session is refused", f"status {status}")
     finally:
         proc.terminate()  # stop only the server this script started
         proc.wait(timeout=30)
@@ -93,16 +78,34 @@ def run_tests():
     changed = [p for p, t in _file_times().items() if before.get(p) != t]
     assert not changed, changed
     passed("session memory is not written to disk",
-           f"no file in the repository was created or modified while {len(MESSAGES) + 3} messages were handled")
+           f"no file in the repository was created or modified while {len(MESSAGES)} messages were handled")
 
-    import app  # in-process: check that all three parts of the memory are emptied
-    memory = app._sessions["direct"] = Memory()
-    memory.add_turn("user", "I am Zubin from Pune, order ORD000266")
+    import app  # in-process: clear_session is a helper function, not an endpoint
+
+    from fastapi.routing import APIRoute
+    routes = sorted(f"{m} {r.path}" for r in app.app.routes if isinstance(r, APIRoute) for m in r.methods)
+    assert routes == ["GET /health", "POST /ask", "POST /predict-risk", "POST /triage"], routes
+    passed("the API exposes only the four endpoints", ", ".join(routes))
+
+    def ask(message):
+        return app.ask(app.AskInput(message=message, session_id=SESSION))["answer"]
+
+    ask("Hi, I am Zubin from Pune.")
+    ask("My order ORD000266 was very late.")
+    assert "Zubin" in ask("What is my name?")
+    memory = app._sessions[SESSION]
     assert memory.buffer and memory.vectors and memory.key_facts
-    assert app.clear_session("direct") is True
-    assert not memory.buffer and not memory.vectors and not memory.key_facts and "direct" not in app._sessions
-    assert app.clear_session("direct") is False
+    assert app.clear_session(SESSION) is True
+    assert not memory.buffer and not memory.vectors and not memory.key_facts and SESSION not in app._sessions
     passed("clear_session empties key facts, buffer and vectors", "checked on the Memory object itself")
+
+    answer = ask("What is my name?")
+    assert "Zubin" not in answer and "do not know your name" in answer, answer
+    assert "ORD000266" not in ask("Which order did I mention?")
+    passed("the same session_id remembers nothing after clear_session", "name and order ID are gone")
+
+    assert app.clear_session("never-used") is False
+    passed("clear_session reports an unknown session", "returns False")
 
     found = []
     for name in ["orders", "tickets"]:
@@ -118,7 +121,7 @@ def main():
     table = pd.DataFrame(results).to_markdown(index=False, disable_numparse=True)
     write_section(REPORT_PATH, "privacy",
                   "## Privacy checks\n\nWritten by src/privacy_check.py, which starts the API on localhost, sends "
-                  "/ask and DELETE /session requests and asserts each row. Not covered: the API has no "
+                  "/ask requests, then calls clear_session directly, and asserts each row. Not covered: the API has no "
                   "authentication.\n\n" + table)
     for r in results:
         print(f"{r['result'].upper():5} {r['check']}  [{r['detail']}]")
