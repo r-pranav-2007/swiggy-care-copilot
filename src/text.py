@@ -279,7 +279,10 @@ def get_embedder():
     global _embedder
     if _embedder is None:
         from sentence_transformers import SentenceTransformer
-        _embedder = SentenceTransformer(EMBED_MODEL)
+        try:  # offline once the model is in the local cache
+            _embedder = SentenceTransformer(EMBED_MODEL, local_files_only=True)
+        except Exception:  # fresh machine: not cached yet, so download it once
+            _embedder = SentenceTransformer(EMBED_MODEL)
     return _embedder
 
 
