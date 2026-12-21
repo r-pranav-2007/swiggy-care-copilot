@@ -194,6 +194,40 @@ Tier-2 has only 18 positive test orders (of 166), so every gap here is indicativ
 The share of orders predicted risky is higher in Tier-2 (0.2048 vs 0.1199 in Metro), and this partly reflects real extra delay in the data: the mean delay on Tier-2 test orders is 18.49 min against 13.90 min in Metro.
 
 The recall gap is not acceptable under this rule (Tier-2 recall 0.5556 vs Metro 0.4179, so Tier-2 refunds are caught more often). Mitigation I would try: choose a separate decision threshold for each city tier to equalise recall, selecting the thresholds on a validation split (not the test set) and re-checking the gaps on the test set.
+
+### Other groups: payment mode, weather, membership level and segment
+
+Same test set, champion and threshold. A group with fewer than 10 positive orders is marked indicative only. Max gap = highest minus lowest group value of that metric within the attribute.
+
+| attribute        | group              | n   | positives   | share_predicted_risky   | recall   | precision   | mean_delay_min   | note            |
+|:-----------------|:-------------------|:----|:------------|:------------------------|:---------|:------------|:-----------------|:----------------|
+| payment_mode     | UPI                | 423 | 49          | 0.1300                  | 0.3673   | 0.3273      | 14.15            |                 |
+| payment_mode     | Card               | 137 | 11          | 0.1387                  | 0.3636   | 0.2105      | 14.67            |                 |
+| payment_mode     | Cash on Delivery   | 154 | 16          | 0.1623                  | 0.6875   | 0.4400      | 15.90            |                 |
+| payment_mode     | Wallet             | 86  | 9           | 0.1279                  | 0.5556   | 0.4545      | 16.74            | indicative only |
+| weather          | Clear              | 640 | 61          | 0.1016                  | 0.3934   | 0.3692      | 13.46            |                 |
+| weather          | Rain               | 160 | 24          | 0.2812                  | 0.5833   | 0.3111      | 20.44            |                 |
+| membership_level | Basic              | 133 | 15          | 0.1353                  | 0.3333   | 0.2778      | 15.75            |                 |
+| membership_level | Silver             | 221 | 27          | 0.1855                  | 0.5185   | 0.3415      | 15.74            |                 |
+| membership_level | Gold               | 446 | 43          | 0.1143                  | 0.4419   | 0.3725      | 14.15            |                 |
+| segment          | New low-tenure     | 134 | 15          | 0.1493                  | 0.4000   | 0.3000      | 16.40            |                 |
+| segment          | Loyal frequent     | 528 | 53          | 0.1212                  | 0.4528   | 0.3750      | 14.32            |                 |
+| segment          | Premium occasional | 138 | 17          | 0.1884                  | 0.4706   | 0.3077      | 15.41            |                 |
+
+| attribute        | max_gap_share_predicted_risky   | max_gap_recall   | max_gap_precision   |
+|:-----------------|:--------------------------------|:-----------------|:--------------------|
+| payment_mode     | 0.0344                          | 0.3239           | 0.2440              |
+| weather          | 0.1797                          | 0.1899           | 0.0581              |
+| membership_level | 0.0712                          | 0.1852           | 0.0948              |
+| segment          | 0.0672                          | 0.0706           | 0.0750              |
+
+5 of 12 gaps exceed 0.10:
+
+- payment_mode: the recall gap is 0.3239 (Cash on Delivery 0.6875 vs Card 0.3636). Mean delay does not explain it (15.90 vs 14.67 min); with 16 and 11 positives, sampling noise is a likely reason.
+- payment_mode: the precision gap is 0.2440 (Wallet 0.4545 vs Card 0.2105). Indicative only: Wallet has fewer than 10 positives, too few to attribute the gap to any cause.
+- weather: the share predicted risky gap is 0.1797 (Rain 0.2812 vs Clear 0.1016). Likely reason: Rain orders are delayed more on average (20.44 vs 13.46 min), and delay drives the model.
+- weather: the recall gap is 0.1899 (Rain 0.5833 vs Clear 0.3934). Likely reason: Rain orders are delayed more on average (20.44 vs 13.46 min), and delay drives the model.
+- membership_level: the recall gap is 0.1852 (Silver 0.5185 vs Basic 0.3333). Mean delay does not explain it (15.74 vs 15.75 min); with 27 and 15 positives, sampling noise is a likely reason.
 <!-- END fairness -->
 
 <!-- BEGIN versioning -->

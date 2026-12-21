@@ -412,6 +412,73 @@ def versioning_section(X_te, y_te, check_lines, all_ok):
 GAP_RULE = 0.10
 
 
+MIN_POSITIVES = 10
+
+
+def _group_masks(X_te):
+    """Group membership of the test rows for every attribute checked beyond city_tier."""
+    names = joblib.load(os.path.join("models", "segmenter.pkl"))["name_mapping"]
+    masks = {"payment_mode": {v: X_te[f"payment_mode_{v}"] == 1 for v in ["UPI", "Card", "Cash on Delivery", "Wallet"]},
+             "weather": {v: X_te[f"weather_{v}"] == 1 for v in ["Clear", "Rain"]},
+             "membership_level": {v: X_te["membership_level_code"] == c for v, c in
+                                  [("Basic", 0), ("Silver", 1), ("Gold", 2)]},
+             "segment": {names[s]: X_te[f"segment_{s}"] == 1 for s in SEGMENT_IDS}}
+    return {a: {g: m.to_numpy() for g, m in groups.items()} for a, groups in masks.items()}
+
+
+def extended_fairness(X_te, y_te, pred):
+    """Same metrics as Metro vs Tier-2 for payment mode, weather, membership level and segment."""
+    rows, gap_rows, sentences = [], [], []
+    yv = y_te.to_numpy()
+    delay = X_te["delay_min"].to_numpy()
+    metrics = {"share_predicted_risky": "share predicted risky", "recall": "recall", "precision": "precision"}
+    for attr, groups in _group_masks(X_te).items():
+        assert sum(m.sum() for m in groups.values()) == len(yv), attr
+        res = {}
+        for g, m in groups.items():
+            yt, yp = yv[m], pred[m]
+            res[g] = {"n": int(m.sum()), "positives": int(yt.sum()), "share_predicted_risky": float(yp.mean()),
+                      "recall": float(recall_score(yt, yp, zero_division=0)),
+                      "precision": float(precision_score(yt, yp, zero_division=0)),
+                      "delay": float(delay[m].mean())}
+            rows.append({"attribute": attr, "group": g, "n": res[g]["n"], "positives": res[g]["positives"],
+                         **{k: f"{res[g][k]:.4f}" for k in metrics},
+                         "mean_delay_min": f"{res[g]['delay']:.2f}",
+                         "note": "indicative only" if res[g]["positives"] < MIN_POSITIVES else ""})
+        gaps = {k: max(r[k] for r in res.values()) - min(r[k] for r in res.values()) for k in metrics}
+        gap_rows.append({"attribute": attr, **{f"max_gap_{k}": f"{v:.4f}" for k, v in gaps.items()}})
+        for k, v in gaps.items():
+            if v <= GAP_RULE:
+                continue
+            hi, lo = max(res, key=lambda g: res[g][k]), min(res, key=lambda g: res[g][k])
+            text = (f"- {attr}: the {metrics[k]} gap is {v:.4f} ({hi} {res[hi][k]:.4f} vs {lo} {res[lo][k]:.4f}). ")
+            small = [g for g in (hi, lo) if res[g]["positives"] < MIN_POSITIVES]
+            extra = res[hi]["delay"] - res[lo]["delay"]
+            if small:
+                text += (f"Indicative only: {', '.join(small)} has fewer than {MIN_POSITIVES} positives, "
+                         "too few to attribute the gap to any cause.")
+            elif extra > 2:
+                text += (f"Likely reason: {hi} orders are delayed more on average ({res[hi]['delay']:.2f} vs "
+                         f"{res[lo]['delay']:.2f} min), and delay drives the model.")
+            else:
+                text += (f"Mean delay does not explain it ({res[hi]['delay']:.2f} vs {res[lo]['delay']:.2f} min); "
+                         f"with {res[hi]['positives']} and {res[lo]['positives']} positives, sampling noise is "
+                         "a likely reason.")
+            sentences.append(text)
+    n_gaps = 3 * len(gap_rows)
+    md = "\n".join([
+        "### Other groups: payment mode, weather, membership level and segment\n",
+        "Same test set, champion and threshold. A group with fewer than "
+        f"{MIN_POSITIVES} positive orders is marked indicative only. Max gap = highest minus lowest group value "
+        "of that metric within the attribute.\n",
+        pd.DataFrame(rows).to_markdown(index=False, disable_numparse=True) + "\n",
+        pd.DataFrame(gap_rows).to_markdown(index=False, disable_numparse=True) + "\n",
+        f"{len(sentences)} of {n_gaps} gaps exceed {GAP_RULE:.2f}:\n",
+        "\n".join(sentences) + "\n",
+    ])
+    return md
+
+
 def fairness_section(champ, X_te, y_te, threshold):
     proba = champ.predict_proba(X_te)[:, 1]
     pred = (proba >= threshold).astype(int)
@@ -459,6 +526,7 @@ def fairness_section(champ, X_te, y_te, threshold):
         "recall, selecting the thresholds on a validation split (not the test set) and re-checking the gaps on "
         "the test set.\n",
     ])
+    md += "\n" + extended_fairness(X_te, y_te, pred)
     return md, gaps
 
 
